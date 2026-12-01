@@ -26,8 +26,14 @@ public static class CaixaEndpoints
             await ExecutarAsync(async () => Results.Created(
                 $"/api/caixas/{filialId}", await caixas.CriarAsync(filialId, request, ct))));
         grupo.MapPost("/{filialId:guid}/{caixaId:guid}/abrir", async (
-            Guid filialId, Guid caixaId, CaixaService caixas, CancellationToken ct) =>
-            await ExecutarAsync(async () => Results.Ok(await caixas.AbrirAsync(filialId, caixaId, ct))));
+            Guid filialId, Guid caixaId, AbrirCaixaRequest request, CaixaService caixas, CancellationToken ct) =>
+            await ExecutarAsync(async () => Results.Ok(await caixas.AbrirAsync(filialId, caixaId, request.ValorInicial, ct))));
+        grupo.MapPost("/{filialId:guid}/{caixaId:guid}/movimentacoes", async (
+            Guid filialId, Guid caixaId, MovimentacaoCaixaRequest request, CaixaService caixas, CancellationToken ct) =>
+            await ExecutarAsync(async () => Results.Ok(await caixas.RegistrarMovimentacaoAsync(filialId, caixaId, request, ct))));
+        grupo.MapPost("/{filialId:guid}/{caixaId:guid}/fechar", async (
+            Guid filialId, Guid caixaId, FecharCaixaRequest request, CaixaService caixas, CancellationToken ct) =>
+            await ExecutarAsync(async () => Results.Ok(await caixas.FecharAsync(filialId, caixaId, request, ct))));
         return endpoints;
     }
 

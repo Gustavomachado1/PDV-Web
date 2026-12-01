@@ -35,6 +35,8 @@ public sealed class CaixaService(
         var usuarioId = await ExigirAcessoAsync(filialId, "caixa.consultar", ct);
         var podeAbrir = await autorizacao.TemPermissaoAsync(usuarioId, "caixa.abrir", ct);
         var podeConfigurar = await autorizacao.TemPermissaoAsync(usuarioId, "caixa.configurar", ct);
+        var podeFechar = await autorizacao.TemPermissaoAsync(usuarioId, "caixa.fechar", ct);
+        var podeMovimentar = await autorizacao.TemPermissaoAsync(usuarioId, "caixa.movimentar", ct);
         var caixas = await db.Caixas.AsNoTracking()
             .Where(x => x.FilialId == filialId && x.Ativo)
             .OrderBy(x => x.Codigo)
@@ -43,7 +45,7 @@ public sealed class CaixaService(
         var ids = caixas.Select(x => x.Id).ToArray();
         var operacoes = await db.OperacoesCaixa.AsNoTracking()
             .Where(x => x.FilialId == filialId && ids.Contains(x.CaixaId) && x.EncerradoEmUtc == null)
-            .Select(x => new { x.CaixaId, x.UsuarioAberturaId, x.AbertoEmUtc })
+            .Select(x => new { x.Id, x.CaixaId, x.UsuarioAberturaId, x.AbertoEmUtc, x.ValorInicial })
             .ToListAsync(ct);
         var operadores = await NomesUsuariosAsync(operacoes.Select(x => x.UsuarioAberturaId), ct);
 
@@ -56,7 +58,11 @@ public sealed class CaixaService(
                 operacao is not null && operadores.TryGetValue(operacao.UsuarioAberturaId, out var nome) ? nome : null,
                 operacao?.AbertoEmUtc,
                 podeAbrir,
-                podeConfigurar);
+                podeConfigurar,
+                operacao?.Id,
+                operacao?.ValorInicial,
+                podeFechar && (operacao?.UsuarioAberturaId == usuarioId || podeConfigurar),
+                podeMovimentar && (operacao?.UsuarioAberturaId == usuarioId || podeConfigurar));
         }).ToArray();
     }
 
@@ -130,9 +136,14 @@ public sealed class CaixaService(
         return new CaixaResumoDto(caixa.Id, caixa.Codigo, caixa.Nome, false, null, null, null, false);
     }
 
-    public async Task<CaixaResumoDto> AbrirAsync(Guid filialId, Guid caixaId, CancellationToken ct)
+    public Task<CaixaResumoDto> AbrirAsync(Guid filialId, Guid caixaId, CancellationToken ct)
+        => AbrirAsync(filialId, caixaId, 0m, ct);
+
+    public async Task<CaixaResumoDto> AbrirAsync(Guid filialId, Guid caixaId, decimal valorInicial, CancellationToken ct)
     {
         var usuarioId = await ExigirAcessoAsync(filialId, "caixa.abrir", ct);
+        if (valorInicial < 0 || valorInicial > 999999999999m || decimal.Round(valorInicial, 2) != valorInicial)
+            throw CaixaException.Validacao("Informe um valor inicial entre zero e 999.999.999.999,00 com até duas casas decimais.", "valorInicial");
         var caixa = await db.Caixas.SingleOrDefaultAsync(
             x => x.Id == caixaId && x.FilialId == filialId && x.Ativo, ct)
             ?? throw CaixaException.NaoEncontrado("O caixa não foi encontrado ou está inativo.");
@@ -146,7 +157,8 @@ public sealed class CaixaService(
             FilialId = filialId,
             CaixaId = caixaId,
             UsuarioAberturaId = usuarioId,
-            AbertoEmUtc = timeProvider.GetUtcNow().UtcDateTime
+            AbertoEmUtc = timeProvider.GetUtcNow().UtcDateTime,
+            ValorInicial = valorInicial
         };
         db.OperacoesCaixa.Add(operacao);
         await db.SaveChangesAsync(ct);
@@ -155,8 +167,102 @@ public sealed class CaixaService(
             .Select(x => x.Nome)
             .SingleAsync(ct);
         return new CaixaResumoDto(
-            caixa.Id, caixa.Codigo, caixa.Nome, true, usuarioId, nomeOperador, operacao.AbertoEmUtc, false);
+            caixa.Id, caixa.Codigo, caixa.Nome, true, usuarioId, nomeOperador, operacao.AbertoEmUtc,
+            false, false, operacao.Id, valorInicial);
     }
+
+    public async Task<IReadOnlyList<MovimentacaoCaixaDto>> RegistrarMovimentacaoAsync(
+        Guid filialId, Guid caixaId, MovimentacaoCaixaRequest? request, CancellationToken ct)
+    {
+        var usuarioId = await ExigirAcessoAsync(filialId, "caixa.movimentar", ct);
+        if (request is null || !Enum.IsDefined(request.Tipo) || request.Valor <= 0 ||
+            request.Valor > 999999999999m || decimal.Round(request.Valor, 2) != request.Valor ||
+            string.IsNullOrWhiteSpace(request.Justificativa) || request.Justificativa.Trim().Length > 500)
+            throw CaixaException.Validacao("Informe tipo, valor positivo com até duas casas decimais e justificativa de até 500 caracteres.");
+        await using var transacao = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
+        var operacao = await ObterOperacaoDoOperadorAsync(filialId, caixaId, usuarioId, ct);
+        var movimento = new MovimentacaoCaixa
+        {
+            EmpresaId = ExigirEmpresa(), FilialId = filialId, OperacaoCaixaId = operacao.Id,
+            UsuarioId = usuarioId, Tipo = request.Tipo, Valor = request.Valor,
+            Justificativa = request.Justificativa.Trim(), OcorridaEmUtc = timeProvider.GetUtcNow().UtcDateTime
+        };
+        db.MovimentacoesCaixa.Add(movimento);
+        await db.SaveChangesAsync(ct);
+        if (transacao is not null) await transacao.CommitAsync(ct);
+        return await ListarMovimentacoesAsync(operacao.Id, ct);
+    }
+
+    public async Task<FechamentoCaixaDto> FecharAsync(
+        Guid filialId, Guid caixaId, FecharCaixaRequest? request, CancellationToken ct)
+    {
+        var usuarioId = await ExigirAcessoAsync(filialId, "caixa.fechar", ct);
+        if (request is null || request.Dinheiro < 0 || request.Pix < 0 || request.Credito < 0 || request.Debito < 0 ||
+            new[] { request.Dinheiro, request.Pix, request.Credito, request.Debito }.Any(x =>
+                x > 999999999999m || decimal.Round(x, 2) != x) || request.Justificativa?.Length > 500)
+            throw CaixaException.Validacao("Informe valores não negativos com até duas casas decimais e justificativa de até 500 caracteres.");
+        await using var transacao = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
+        var operacao = await ObterOperacaoDoOperadorAsync(filialId, caixaId, usuarioId, ct);
+        if (await db.Vendas.AnyAsync(x => x.OperacaoCaixaId == operacao.Id &&
+                (x.Status == StatusVenda.EmAndamento || x.Status == StatusVenda.Suspensa), ct))
+            throw CaixaException.Conflito("Finalize, cancele ou retome as vendas pendentes antes de fechar o caixa.");
+
+        var vendasFinalizadas = await db.Vendas.AsNoTracking()
+            .Where(x => x.OperacaoCaixaId == operacao.Id && x.Status == StatusVenda.Finalizada)
+            .Select(x => x.Id).ToListAsync(ct);
+        var pagamentos = await db.PagamentosVenda.AsNoTracking()
+            .Where(x => vendasFinalizadas.Contains(x.VendaId)).ToListAsync(ct);
+        var movimentos = await db.MovimentacoesCaixa.AsNoTracking()
+            .Where(x => x.OperacaoCaixaId == operacao.Id).ToListAsync(ct);
+        decimal Total(FormaPagamento forma) => pagamentos.Where(x => x.Forma == forma).Sum(x => x.Valor);
+        var dinheiroEsperado = operacao.ValorInicial + Total(FormaPagamento.Dinheiro) +
+            movimentos.Where(x => x.Tipo == TipoMovimentacaoCaixa.Suprimento).Sum(x => x.Valor) -
+            movimentos.Where(x => x.Tipo == TipoMovimentacaoCaixa.Sangria).Sum(x => x.Valor);
+        var pixEsperado = Total(FormaPagamento.Pix);
+        var creditoEsperado = Total(FormaPagamento.Credito);
+        var debitoEsperado = Total(FormaPagamento.Debito);
+        var divergente = request.Dinheiro != dinheiroEsperado || request.Pix != pixEsperado ||
+            request.Credito != creditoEsperado || request.Debito != debitoEsperado;
+        var justificativa = request.Justificativa?.Trim();
+        if (divergente && string.IsNullOrWhiteSpace(justificativa))
+            throw CaixaException.Validacao("Informe uma justificativa para a divergência do fechamento.", "justificativa");
+
+        operacao.DinheiroEsperado = dinheiroEsperado; operacao.PixEsperado = pixEsperado;
+        operacao.CreditoEsperado = creditoEsperado; operacao.DebitoEsperado = debitoEsperado;
+        operacao.DinheiroDeclarado = request.Dinheiro; operacao.PixDeclarado = request.Pix;
+        operacao.CreditoDeclarado = request.Credito; operacao.DebitoDeclarado = request.Debito;
+        operacao.JustificativaFechamento = string.IsNullOrWhiteSpace(justificativa) ? null : justificativa;
+        operacao.EncerradoEmUtc = timeProvider.GetUtcNow().UtcDateTime;
+        operacao.UsuarioEncerramentoId = usuarioId;
+        await db.SaveChangesAsync(ct);
+        if (transacao is not null) await transacao.CommitAsync(ct);
+        return new FechamentoCaixaDto(operacao.Id, operacao.EncerradoEmUtc.Value,
+            dinheiroEsperado, pixEsperado, creditoEsperado, debitoEsperado,
+            request.Dinheiro, request.Pix, request.Credito, request.Debito,
+            request.Dinheiro - dinheiroEsperado, request.Pix - pixEsperado,
+            request.Credito - creditoEsperado, request.Debito - debitoEsperado,
+            operacao.JustificativaFechamento);
+    }
+
+    private async Task<OperacaoCaixa> ObterOperacaoDoOperadorAsync(
+        Guid filialId, Guid caixaId, Guid usuarioId, CancellationToken ct)
+    {
+        var operacao = await db.OperacoesCaixa.SingleOrDefaultAsync(x => x.CaixaId == caixaId &&
+            x.FilialId == filialId && x.EncerradoEmUtc == null, ct)
+            ?? throw CaixaException.Conflito("Não há uma operação aberta neste caixa.");
+        if (operacao.UsuarioAberturaId != usuarioId &&
+            !await autorizacao.TemPermissaoAsync(usuarioId, "caixa.configurar", ct))
+            throw CaixaException.Proibido("Somente o operador responsável ou um gerente autorizado pode movimentar ou fechar este caixa.");
+        return operacao;
+    }
+
+    private async Task<IReadOnlyList<MovimentacaoCaixaDto>> ListarMovimentacoesAsync(Guid operacaoId, CancellationToken ct)
+        => await db.MovimentacoesCaixa.AsNoTracking().Where(x => x.OperacaoCaixaId == operacaoId)
+            .OrderByDescending(x => x.OcorridaEmUtc)
+            .Select(x => new MovimentacaoCaixaDto(x.Id, x.Tipo, x.Valor, x.Justificativa, x.OcorridaEmUtc))
+            .ToListAsync(ct);
 
     private async Task<Guid> ExigirAcessoAsync(Guid filialId, string permissao, CancellationToken ct)
     {
@@ -211,8 +317,21 @@ public sealed record FilialCaixaDto(
 public sealed record CaixaResumoDto(
     Guid Id, string Codigo, string Nome, bool Aberto,
     Guid? OperadorId, string? OperadorNome, DateTime? AbertoEmUtc,
-    bool PodeAbrir = false, bool PodeConfigurar = false);
+    bool PodeAbrir = false, bool PodeConfigurar = false,
+    Guid? OperacaoId = null, decimal? ValorInicial = null,
+    bool PodeFechar = false, bool PodeMovimentar = false);
 public sealed record CriarCaixaRequest(string? Codigo, string? Nome);
+public sealed record MovimentacaoCaixaRequest(TipoMovimentacaoCaixa Tipo, decimal Valor, string? Justificativa);
+public sealed record MovimentacaoCaixaDto(Guid Id, TipoMovimentacaoCaixa Tipo,
+    decimal Valor, string Justificativa, DateTime OcorridaEmUtc);
+public sealed record FecharCaixaRequest(decimal Dinheiro, decimal Pix, decimal Credito, decimal Debito,
+    string? Justificativa);
+public sealed record FechamentoCaixaDto(Guid OperacaoId, DateTime EncerradoEmUtc,
+    decimal DinheiroEsperado, decimal PixEsperado, decimal CreditoEsperado, decimal DebitoEsperado,
+    decimal DinheiroDeclarado, decimal PixDeclarado, decimal CreditoDeclarado, decimal DebitoDeclarado,
+    decimal DiferencaDinheiro, decimal DiferencaPix, decimal DiferencaCredito, decimal DiferencaDebito,
+    string? Justificativa);
+public sealed record AbrirCaixaRequest(decimal ValorInicial = 0m);
 public sealed record ConfigurarPagamentoRequest(
     bool? PermitePagamentoDividido,
     bool? ExigeRecebidoDinheiro,

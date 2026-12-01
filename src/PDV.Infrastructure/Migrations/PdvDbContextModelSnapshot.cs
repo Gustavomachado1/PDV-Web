@@ -769,6 +769,57 @@ namespace PDV.Infrastructure.Migrations
                     b.ToTable("LogsAutenticacao");
                 });
 
+            modelBuilder.Entity("PDV.Domain.MovimentacaoCaixa", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("FilialId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Justificativa")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("OcorridaEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("OperacaoCaixaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<int>("Tipo")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Valor")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmpresaId", "UsuarioId");
+
+                    b.HasIndex("EmpresaId", "FilialId", "OperacaoCaixaId", "OcorridaEmUtc");
+
+                    b.ToTable("MovimentacoesCaixa");
+                });
+
             modelBuilder.Entity("PDV.Domain.MovimentoEstoque", b =>
                 {
                     b.Property<Guid>("Id")
@@ -870,8 +921,32 @@ namespace PDV.Infrastructure.Migrations
                     b.Property<Guid>("CaixaId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<decimal?>("CreditoDeclarado")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("CreditoEsperado")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<DateTime>("CriadoEmUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<decimal?>("DebitoDeclarado")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("DebitoEsperado")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("DinheiroDeclarado")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("DinheiroEsperado")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<Guid>("EmpresaId")
                         .HasColumnType("uniqueidentifier");
@@ -881,6 +956,18 @@ namespace PDV.Infrastructure.Migrations
 
                     b.Property<Guid>("FilialId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("JustificativaFechamento")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<decimal?>("PixDeclarado")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("PixEsperado")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -893,6 +980,10 @@ namespace PDV.Infrastructure.Migrations
 
                     b.Property<Guid?>("UsuarioEncerramentoId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("ValorInicial")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.HasKey("Id");
 
@@ -1680,6 +1771,23 @@ namespace PDV.Infrastructure.Migrations
                     b.HasOne("PDV.Domain.Venda", null)
                         .WithMany("Itens")
                         .HasForeignKey("EmpresaId", "FilialId", "VendaId")
+                        .HasPrincipalKey("EmpresaId", "FilialId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PDV.Domain.MovimentacaoCaixa", b =>
+                {
+                    b.HasOne("PDV.Domain.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "UsuarioId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PDV.Domain.OperacaoCaixa", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "FilialId", "OperacaoCaixaId")
                         .HasPrincipalKey("EmpresaId", "FilialId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();

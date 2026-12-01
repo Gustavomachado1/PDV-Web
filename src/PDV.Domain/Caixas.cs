@@ -29,8 +29,32 @@ public class OperacaoCaixa : EntidadeBase, IEmpresaScoped, IFilialScoped, IAudit
     public Guid CaixaId { get; set; }
     public Guid UsuarioAberturaId { get; set; }
     public DateTime AbertoEmUtc { get; set; } = DateTime.UtcNow;
+    public decimal ValorInicial { get; set; }
     public DateTime? EncerradoEmUtc { get; set; }
     public Guid? UsuarioEncerramentoId { get; set; }
+    public decimal? DinheiroEsperado { get; set; }
+    public decimal? PixEsperado { get; set; }
+    public decimal? CreditoEsperado { get; set; }
+    public decimal? DebitoEsperado { get; set; }
+    public decimal? DinheiroDeclarado { get; set; }
+    public decimal? PixDeclarado { get; set; }
+    public decimal? CreditoDeclarado { get; set; }
+    public decimal? DebitoDeclarado { get; set; }
+    public string? JustificativaFechamento { get; set; }
+}
+
+public enum TipoMovimentacaoCaixa { Suprimento = 1, Sangria = 2 }
+
+public class MovimentacaoCaixa : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
+{
+    public Guid EmpresaId { get; set; }
+    public Guid FilialId { get; set; }
+    public Guid OperacaoCaixaId { get; set; }
+    public Guid UsuarioId { get; set; }
+    public TipoMovimentacaoCaixa Tipo { get; set; }
+    public decimal Valor { get; set; }
+    public string Justificativa { get; set; } = "";
+    public DateTime OcorridaEmUtc { get; set; } = DateTime.UtcNow;
 }
 
 public enum StatusVenda { EmAndamento = 1, Suspensa = 2, Finalizada = 3, Cancelada = 4 }

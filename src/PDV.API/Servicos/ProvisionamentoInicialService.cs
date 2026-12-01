@@ -223,7 +223,9 @@ public sealed class ProvisionamentoInicialService(
             new Permissao { Codigo = "estoque.inventario.gerenciar", Descricao = "Realizar e concluir inventários" },
             new Permissao { Codigo = "caixa.consultar", Descricao = "Consultar caixas e operações" },
             new Permissao { Codigo = "caixa.configurar", Descricao = "Configurar caixas por filial" },
-            new Permissao { Codigo = "caixa.abrir", Descricao = "Abrir caixas" }
+            new Permissao { Codigo = "caixa.abrir", Descricao = "Abrir caixas" },
+            new Permissao { Codigo = "caixa.fechar", Descricao = "Fechar caixas e conferir valores" },
+            new Permissao { Codigo = "caixa.movimentar", Descricao = "Registrar suprimentos e sangrias" }
         };
         var perfis = new[]
         {
@@ -266,10 +268,10 @@ public sealed class ProvisionamentoInicialService(
             "estoque.movimentar.solicitar" or
             "estoque.inventario.gerenciar");
         var permissoesGerenteCaixa = permissoes.Where(x => x.Codigo is
-            "caixa.consultar" or "caixa.configurar" or "caixa.abrir" or "venda.item.remover" or
+            "caixa.consultar" or "caixa.configurar" or "caixa.abrir" or "caixa.fechar" or "caixa.movimentar" or "venda.item.remover" or
             "venda.suspender" or "venda.retomar" or "venda.suspensa.consultar");
         var permissoesOperadorCaixa = permissoes.Where(x => x.Codigo is
-            "caixa.consultar" or "caixa.abrir" or "venda.suspender" or "venda.retomar" or "venda.suspensa.consultar");
+            "caixa.consultar" or "caixa.abrir" or "caixa.fechar" or "caixa.movimentar" or "venda.suspender" or "venda.retomar" or "venda.suspensa.consultar");
         db.PerfisPermissoes.AddRange(
             permissoes.Select(permissao => new PerfilPermissao
             {

@@ -254,6 +254,16 @@ internal class OperacaoCaixaConfig : IEntityTypeConfiguration<OperacaoCaixa>
 {
     public void Configure(EntityTypeBuilder<OperacaoCaixa> b)
     {
+        b.Property(x => x.ValorInicial).HasPrecision(18, 2);
+        b.Property(x => x.DinheiroEsperado).HasPrecision(18, 2);
+        b.Property(x => x.PixEsperado).HasPrecision(18, 2);
+        b.Property(x => x.CreditoEsperado).HasPrecision(18, 2);
+        b.Property(x => x.DebitoEsperado).HasPrecision(18, 2);
+        b.Property(x => x.DinheiroDeclarado).HasPrecision(18, 2);
+        b.Property(x => x.PixDeclarado).HasPrecision(18, 2);
+        b.Property(x => x.CreditoDeclarado).HasPrecision(18, 2);
+        b.Property(x => x.DebitoDeclarado).HasPrecision(18, 2);
+        b.Property(x => x.JustificativaFechamento).HasMaxLength(500);
         b.HasAlternateKey(x => new { x.EmpresaId, x.FilialId, x.Id });
         b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.CaixaId })
             .IsUnique()
@@ -271,6 +281,23 @@ internal class OperacaoCaixaConfig : IEntityTypeConfiguration<OperacaoCaixa>
             .HasForeignKey(x => new { x.EmpresaId, x.UsuarioEncerramentoId })
             .HasPrincipalKey(x => new { x.EmpresaId, x.Id })
             .OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+internal class MovimentacaoCaixaConfig : IEntityTypeConfiguration<MovimentacaoCaixa>
+{
+    public void Configure(EntityTypeBuilder<MovimentacaoCaixa> b)
+    {
+        b.Property(x => x.Tipo).IsRequired();
+        b.Property(x => x.Valor).HasPrecision(18, 2);
+        b.Property(x => x.Justificativa).HasMaxLength(500).IsRequired();
+        b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.OperacaoCaixaId, x.OcorridaEmUtc });
+        b.HasOne<OperacaoCaixa>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.OperacaoCaixaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasOne<Usuario>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.UsuarioId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
     }
 }
 

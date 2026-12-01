@@ -133,9 +133,13 @@ else
         }
         else
         {
+            @if (_podeAbrir)
+            {
+                <div class="mb-3" style="max-width: 18rem"><label class="form-label" for="caixa-valor-inicial">Fundo inicial para novas aberturas</label><input id="caixa-valor-inicial" type="number" min="0" step="0.01" class="form-control" @bind="_valorInicialAbertura" /></div>
+            }
             <div class="table-responsive">
                 <table class="table table-hover align-middle">
-                    <thead><tr><th>Código</th><th>Caixa</th><th>Situação</th><th>Operador</th><th>Aberto em</th><th></th></tr></thead>
+                    <thead><tr><th>Código</th><th>Caixa</th><th>Situação</th><th>Operador</th><th>Aberto em</th><th>Valor inicial</th><th></th></tr></thead>
                     <tbody>
                         @foreach (var caixa in _caixas)
                         {
@@ -145,11 +149,20 @@ else
                                 <td>@(caixa.Aberto ? "Aberto" : "Fechado")</td>
                                 <td>@(caixa.OperadorNome ?? "—")</td>
                                 <td>@(caixa.AbertoEmUtc?.ToLocalTime().ToString("g") ?? "—")</td>
+                                <td>@(caixa.Aberto ? caixa.ValorInicial?.ToString("C2") : "—")</td>
                                 <td>
                                     @if (!caixa.Aberto && _podeAbrir)
                                     {
                                         <button class="btn btn-sm btn-success" type="button" disabled="@_salvando"
                                             @onclick="() => AbrirAsync(caixa)">Abrir caixa</button>
+                                    }
+                                    @if (caixa.Aberto && caixa.PodeMovimentar)
+                                    {
+                                        <button class="btn btn-sm btn-outline-primary me-1" type="button" @onclick="() => PrepararMovimentacao(caixa)">Suprimento / sangria</button>
+                                    }
+                                    @if (caixa.Aberto && caixa.PodeFechar)
+                                    {
+                                        <button class="btn btn-sm btn-outline-danger" type="button" @onclick="() => PrepararFechamento(caixa)">Fechar caixa</button>
                                     }
                                 </td>
                             </tr>
@@ -157,6 +170,54 @@ else
                     </tbody>
                 </table>
             </div>
+        }
+
+        @if (_caixaMovimentacao is not null)
+        {
+            <section class="card border-primary mt-3"><div class="card-body">
+                <h2 class="h5">Movimentar @_caixaMovimentacao.Codigo — @_caixaMovimentacao.Nome</h2>
+                <div class="row g-3">
+                    <div class="col-md-3"><label class="form-label">Tipo</label><select class="form-select" @bind="_tipoMovimentacao"><option value="1">Suprimento</option><option value="2">Sangria</option></select></div>
+                    <div class="col-md-3"><label class="form-label">Valor</label><input type="number" min="0.01" step="0.01" class="form-control" @bind="_valorMovimentacao" /></div>
+                    <div class="col-md-6"><label class="form-label">Justificativa</label><input maxlength="500" class="form-control" @bind="_justificativaMovimentacao" /></div>
+                </div>
+                <button class="btn btn-primary mt-3 me-2" @onclick="RegistrarMovimentacaoAsync" disabled="@_salvando">Registrar</button>
+                <button class="btn btn-outline-secondary mt-3" @onclick="() => _caixaMovimentacao = null">Cancelar</button>
+                @if (_movimentacoes.Count > 0)
+                {
+                    <h3 class="h6 mt-3">Movimentações desta operação</h3><ul class="mb-0">@foreach (var m in _movimentacoes) { <li>@(m.Tipo == 1 ? "Suprimento" : "Sangria") — @m.Valor.ToString("C2") — @m.Justificativa (@m.OcorridaEmUtc.ToLocalTime().ToString("g"))</li> }</ul>
+                }
+            </div></section>
+        }
+
+        @if (_caixaFechamento is not null)
+        {
+            <section class="card border-danger mt-3"><div class="card-body">
+                <h2 class="h5">Fechamento cego — @_caixaFechamento.Codigo / @_caixaFechamento.Nome</h2>
+                <p>Informe os valores contados. O sistema apresenta os valores esperados somente após confirmar o fechamento.</p>
+                <div class="row g-3">
+                    <div class="col-md-3"><label class="form-label">Dinheiro contado</label><input type="number" min="0" step="0.01" class="form-control" @bind="_fechamentoForm.Dinheiro" /></div>
+                    <div class="col-md-3"><label class="form-label">PIX conferido</label><input type="number" min="0" step="0.01" class="form-control" @bind="_fechamentoForm.Pix" /></div>
+                    <div class="col-md-3"><label class="form-label">Crédito conferido</label><input type="number" min="0" step="0.01" class="form-control" @bind="_fechamentoForm.Credito" /></div>
+                    <div class="col-md-3"><label class="form-label">Débito conferido</label><input type="number" min="0" step="0.01" class="form-control" @bind="_fechamentoForm.Debito" /></div>
+                    <div class="col-12"><label class="form-label">Justificativa, quando houver diferença</label><input maxlength="500" class="form-control" @bind="_fechamentoForm.Justificativa" /></div>
+                </div>
+                <button class="btn btn-danger mt-3 me-2" @onclick="FecharCaixaAsync" disabled="@_salvando">Confirmar fechamento</button>
+                <button class="btn btn-outline-secondary mt-3" @onclick="() => _caixaFechamento = null">Cancelar</button>
+            </div></section>
+        }
+
+        @if (_fechamentoResultado is not null)
+        {
+            <section class="card border-success mt-3"><div class="card-body"><h2 class="h5">Fechamento registrado</h2>
+                <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Forma</th><th>Esperado</th><th>Declarado</th><th>Divergência</th></tr></thead><tbody>
+                    <tr><td>Dinheiro</td><td>@_fechamentoResultado.DinheiroEsperado.ToString("C2")</td><td>@_fechamentoResultado.DinheiroDeclarado.ToString("C2")</td><td>@_fechamentoResultado.DiferencaDinheiro.ToString("C2")</td></tr>
+                    <tr><td>PIX</td><td>@_fechamentoResultado.PixEsperado.ToString("C2")</td><td>@_fechamentoResultado.PixDeclarado.ToString("C2")</td><td>@_fechamentoResultado.DiferencaPix.ToString("C2")</td></tr>
+                    <tr><td>Crédito</td><td>@_fechamentoResultado.CreditoEsperado.ToString("C2")</td><td>@_fechamentoResultado.CreditoDeclarado.ToString("C2")</td><td>@_fechamentoResultado.DiferencaCredito.ToString("C2")</td></tr>
+                    <tr><td>Débito</td><td>@_fechamentoResultado.DebitoEsperado.ToString("C2")</td><td>@_fechamentoResultado.DebitoDeclarado.ToString("C2")</td><td>@_fechamentoResultado.DiferencaDebito.ToString("C2")</td></tr>
+                </tbody></table></div>
+                @if (!string.IsNullOrWhiteSpace(_fechamentoResultado.Justificativa)) { <p>Justificativa: @_fechamentoResultado.Justificativa</p> }
+            </div></section>
         }
     }
 }
@@ -174,6 +235,15 @@ else
     private CaixaForm _form = new();
     private PagamentoForm _pagamentoForm = new();
     private CaixaApiClient.ConfiguracaoPagamentoDto _configPagamento = new(false, null, null, null, null, null);
+    private decimal _valorInicialAbertura;
+    private CaixaApiClient.CaixaDto? _caixaMovimentacao;
+    private CaixaApiClient.CaixaDto? _caixaFechamento;
+    private IReadOnlyList<CaixaApiClient.MovimentacaoDto> _movimentacoes = [];
+    private CaixaApiClient.FechamentoDto? _fechamentoResultado;
+    private int _tipoMovimentacao = 1;
+    private decimal _valorMovimentacao;
+    private string _justificativaMovimentacao = "";
+    private FechamentoForm _fechamentoForm = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -250,8 +320,40 @@ else
         => ExecutarAsync(async () =>
         {
             if (_filialId is not Guid filialId) return;
-            await ApiCaixas.AbrirAsync(filialId, caixa.Id);
+            await ApiCaixas.AbrirAsync(filialId, caixa.Id, _valorInicialAbertura);
             _sucesso = $"Caixa {caixa.Codigo} aberto.";
+            await CarregarSelecionadaAsync();
+        });
+
+    private void PrepararMovimentacao(CaixaApiClient.CaixaDto caixa)
+    {
+        _caixaMovimentacao = caixa; _caixaFechamento = null; _movimentacoes = [];
+        _valorMovimentacao = 0m; _justificativaMovimentacao = "";
+    }
+
+    private void PrepararFechamento(CaixaApiClient.CaixaDto caixa)
+    {
+        _caixaFechamento = caixa; _caixaMovimentacao = null; _fechamentoResultado = null;
+        _fechamentoForm = new();
+    }
+
+    private Task RegistrarMovimentacaoAsync()
+        => ExecutarAsync(async () =>
+        {
+            if (_filialId is not Guid filialId || _caixaMovimentacao is null) return;
+            _movimentacoes = await ApiCaixas.RegistrarMovimentacaoAsync(filialId, _caixaMovimentacao.Id,
+                new CaixaApiClient.MovimentacaoRequest(_tipoMovimentacao, _valorMovimentacao, _justificativaMovimentacao));
+            _sucesso = "Movimentação registrada."; _valorMovimentacao = 0m; _justificativaMovimentacao = "";
+        });
+
+    private Task FecharCaixaAsync()
+        => ExecutarAsync(async () =>
+        {
+            if (_filialId is not Guid filialId || _caixaFechamento is null) return;
+            _fechamentoResultado = await ApiCaixas.FecharAsync(filialId, _caixaFechamento.Id,
+                new CaixaApiClient.FecharRequest(_fechamentoForm.Dinheiro, _fechamentoForm.Pix,
+                    _fechamentoForm.Credito, _fechamentoForm.Debito, _fechamentoForm.Justificativa));
+            _caixaFechamento = null; _sucesso = "Caixa fechado e conferência registrada.";
             await CarregarSelecionadaAsync();
         });
 
@@ -291,5 +393,14 @@ else
 
         [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Selecione uma opção.")]
         public bool? ExigeRecebidoDebito { get; set; }
+    }
+
+    private sealed class FechamentoForm
+    {
+        public decimal Dinheiro { get; set; }
+        public decimal Pix { get; set; }
+        public decimal Credito { get; set; }
+        public decimal Debito { get; set; }
+        public string? Justificativa { get; set; }
     }
 }

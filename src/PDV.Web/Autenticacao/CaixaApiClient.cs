@@ -27,8 +27,17 @@ public sealed class CaixaApiClient(
     public Task<CaixaDto> CriarAsync(Guid filialId, CriarCaixaRequest request, CancellationToken ct = default)
         => SendAsync<CaixaDto>(HttpMethod.Post, $"api/caixas/{filialId}", request, ct);
 
-    public Task<CaixaDto> AbrirAsync(Guid filialId, Guid caixaId, CancellationToken ct = default)
-        => SendAsync<CaixaDto>(HttpMethod.Post, $"api/caixas/{filialId}/{caixaId}/abrir", null, ct);
+    public Task<CaixaDto> AbrirAsync(Guid filialId, Guid caixaId, decimal valorInicial, CancellationToken ct = default)
+        => SendAsync<CaixaDto>(HttpMethod.Post, $"api/caixas/{filialId}/{caixaId}/abrir", new AbrirCaixaRequest(valorInicial), ct);
+
+    public Task<IReadOnlyList<MovimentacaoDto>> RegistrarMovimentacaoAsync(Guid filialId, Guid caixaId,
+        MovimentacaoRequest request, CancellationToken ct = default)
+        => SendAsync<IReadOnlyList<MovimentacaoDto>>(HttpMethod.Post,
+            $"api/caixas/{filialId}/{caixaId}/movimentacoes", request, ct);
+
+    public Task<FechamentoDto> FecharAsync(Guid filialId, Guid caixaId, FecharRequest request,
+        CancellationToken ct = default)
+        => SendAsync<FechamentoDto>(HttpMethod.Post, $"api/caixas/{filialId}/{caixaId}/fechar", request, ct);
 
     private async Task<T> GetAsync<T>(string caminho, CancellationToken ct)
     {
@@ -75,7 +84,17 @@ public sealed class CaixaApiClient(
     public sealed record CaixaDto(
         Guid Id, string Codigo, string Nome, bool Aberto,
         Guid? OperadorId, string? OperadorNome, DateTime? AbertoEmUtc,
-        bool PodeAbrir = false, bool PodeConfigurar = false);
+        bool PodeAbrir = false, bool PodeConfigurar = false,
+        Guid? OperacaoId = null, decimal? ValorInicial = null, bool PodeFechar = false, bool PodeMovimentar = false);
+    public sealed record AbrirCaixaRequest(decimal ValorInicial);
+    public sealed record MovimentacaoRequest(int Tipo, decimal Valor, string Justificativa);
+    public sealed record MovimentacaoDto(Guid Id, int Tipo, decimal Valor, string Justificativa, DateTime OcorridaEmUtc);
+    public sealed record FecharRequest(decimal Dinheiro, decimal Pix, decimal Credito, decimal Debito, string? Justificativa);
+    public sealed record FechamentoDto(Guid OperacaoId, DateTime EncerradoEmUtc,
+        decimal DinheiroEsperado, decimal PixEsperado, decimal CreditoEsperado, decimal DebitoEsperado,
+        decimal DinheiroDeclarado, decimal PixDeclarado, decimal CreditoDeclarado, decimal DebitoDeclarado,
+        decimal DiferencaDinheiro, decimal DiferencaPix, decimal DiferencaCredito, decimal DiferencaDebito,
+        string? Justificativa);
     public sealed record CriarCaixaRequest(string Codigo, string Nome);
     public sealed record ConfiguracaoPagamentoDto(
         bool Configurado,
