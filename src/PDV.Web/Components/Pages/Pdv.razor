@@ -262,9 +262,17 @@ else
                 <div class="card-body">
                     <h2 id="cancelamento-titulo" class="h5">Cancelar @_vendaCancelamentoDescricao</h2>
                     <p>O registro será preservado para auditoria. Vendas finalizadas também terão os pagamentos estornados e os itens devolvidos ao estoque.</p>
+                    @if (_vendaCancelamentoDescricao == "venda finalizada")
+                    {
+                        <div class="alert alert-warning">O sistema registra o estorno e devolve os itens ao estoque. Faça a devolução em dinheiro e os estornos nos provedores externos antes de confirmar.</div>
+                        <div class="form-check mb-3">
+                            <InputCheckbox id="pdv-confirmacao-estorno" class="form-check-input" @bind-Value="_confirmouEstornoFinanceiro" />
+                            <label class="form-check-label" for="pdv-confirmacao-estorno">Confirmo que realizei a devolução do dinheiro e os estornos externos aplicáveis.</label>
+                        </div>
+                    }
                     <label class="form-label" for="pdv-cancelamento-justificativa">Justificativa obrigatória</label>
                     <InputText id="pdv-cancelamento-justificativa" class="form-control mb-3" maxlength="500" @bind-Value="_justificativaCancelamento" />
-                    <button class="btn btn-danger me-2" @onclick="() => ConfirmarCancelamentoAsync(vendaParaCancelar)" disabled="@_cancelando">@(_cancelando ? "Cancelando..." : "Confirmar cancelamento")</button>
+                    <button class="btn btn-danger me-2" @onclick="() => ConfirmarCancelamentoAsync(vendaParaCancelar)" disabled="@(_cancelando || (_vendaCancelamentoDescricao == "venda finalizada" && !_confirmouEstornoFinanceiro))">@(_cancelando ? "Cancelando..." : "Confirmar cancelamento")</button>
                     <button class="btn btn-outline-secondary" @onclick="CancelarConfirmacaoCancelamento" disabled="@_cancelando">Voltar</button>
                 </div>
             </section>
@@ -349,6 +357,7 @@ else
     private Guid? _vendaCancelamentoId;
     private string _vendaCancelamentoDescricao = "";
     private string _justificativaCancelamento = "";
+    private bool _confirmouEstornoFinanceiro;
     private bool PodeCancelar => _operacoes.FirstOrDefault(x => x.CaixaId == _caixaId)?.PodeCancelar == true;
     private bool _finalizando;
     private bool _pagamentoAlterado;
@@ -556,7 +565,7 @@ else
     private void PrepararCancelamento(Guid vendaId, string descricao)
     {
         _erro = null; _vendaCancelamentoId = vendaId;
-        _vendaCancelamentoDescricao = descricao; _justificativaCancelamento = "";
+        _vendaCancelamentoDescricao = descricao; _justificativaCancelamento = ""; _confirmouEstornoFinanceiro = false;
     }
 
     private void PrepararCancelamentoAtiva(Guid vendaId) => PrepararCancelamento(vendaId, "venda em andamento");
@@ -575,7 +584,7 @@ else
         _erro = null; _cancelando = true;
         try
         {
-            await ApiPdv.CancelarVendaAsync(caixaId, vendaId, _justificativaCancelamento.Trim());
+            await ApiPdv.CancelarVendaAsync(caixaId, vendaId, _justificativaCancelamento.Trim(), _confirmouEstornoFinanceiro);
             _vendaCancelamentoId = null;
             DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId));
             _vendasSuspensas = await ApiPdv.ListarVendasSuspensasAsync(caixaId);

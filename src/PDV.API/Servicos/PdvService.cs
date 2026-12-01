@@ -90,7 +90,7 @@ public sealed class PdvService(
             }
         }
         if (!estornada && venda.Status is not (StatusVenda.EmAndamento or StatusVenda.Suspensa))
-            throw PdvException.Conflito("Este fluxo cancela somente vendas em andamento ou suspensas. Vendas finalizadas exigem devolução e estorno.");
+            throw PdvException.Conflito("A venda não está em um estado que permita cancelamento.");
         venda.Status = StatusVenda.Cancelada;
         venda.CanceladaEmUtc = DateTime.UtcNow;
         venda.CanceladaPorId = usuarioId;
