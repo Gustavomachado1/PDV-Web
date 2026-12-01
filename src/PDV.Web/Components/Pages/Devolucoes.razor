@@ -4,9 +4,32 @@
 
 <PageTitle>Devoluções</PageTitle>
 <h1 class="mb-4">Devoluções</h1>
-<div class="alert alert-info">Nesta etapa, a venda precisa ter até 30 dias e o caixa original deve continuar aberto. Faça a devolução do valor ao cliente pelos meios necessários antes de confirmar.</div>
+<div class="alert alert-info">A venda precisa estar dentro do prazo da empresa e o caixa original deve continuar aberto. Faça a devolução financeira ao cliente antes de confirmar.</div>
 @if (_erro is not null) { <div class="alert alert-danger" role="alert">@_erro</div> }
 @if (_resultado is not null) { <div class="alert alert-success" role="status">Devolução registrada. Total: @_resultado.Total.ToString("C2").</div> }
+@if (_motivos?.PodeGerenciar == true)
+{
+    <section class="card mb-4"><div class="card-body">
+        <h2 class="h5">Motivos de devolução</h2>
+        <div class="row g-2 align-items-end mb-3"><div class="col"><label class="form-label">Novo ou editar motivo</label><input class="form-control" maxlength="100" @bind="_nomeMotivo" /></div><div class="col-auto"><button class="btn btn-outline-primary" @onclick="SalvarMotivoAsync">@(_motivoEditando is null ? "Adicionar" : "Salvar motivo")</button></div>
+            @if (_motivoEditando is not null) { <div class="col-auto"><button class="btn btn-outline-secondary" @onclick="LimparEdicaoMotivo">Cancelar edição</button></div> }
+        </div>
+        <ul class="list-group">@foreach (var motivo in _motivos.Motivos)
+        {
+            <li class="list-group-item d-flex justify-content-between align-items-center"><span>@motivo.Nome @if (!motivo.Ativo) { <span class="badge text-bg-secondary">Inativo</span> } @if (motivo.Padrao) { <span class="badge text-bg-light">Padrão</span> }</span>
+                @if (!motivo.Padrao) { <span><button class="btn btn-sm btn-outline-primary me-2" @onclick="() => EditarMotivo(motivo)">Editar</button><button class="btn btn-sm btn-outline-secondary" @onclick="() => AlternarMotivoAsync(motivo)">@(motivo.Ativo ? "Inativar" : "Reativar")</button></span> }
+            </li>
+        }</ul>
+    </div></section>
+}
+@if (_motivos?.PodeGerenciarPolitica == true)
+{
+    <section class="card mb-4"><div class="card-body"><h2 class="h5">Política de devolução</h2>
+        <div class="row g-3 align-items-end"><div class="col-md-3"><label class="form-label">Prazo padrão (dias)</label><input type="number" min="1" max="365" class="form-control" @bind="_prazoDias" /></div>
+            <div class="col-md-6"><div class="form-check"><input id="devolucao-fora-prazo" class="form-check-input" type="checkbox" @bind="_permiteForaDoPrazo" /><label class="form-check-label" for="devolucao-fora-prazo">Permitir devoluções fora do prazo mediante autorização e justificativa</label></div></div>
+            <div class="col-md-3"><button class="btn btn-outline-primary" @onclick="SalvarPoliticaAsync">Salvar política</button></div></div>
+    </div></section>
+}
 <section class="card mb-4"><div class="card-body">
     <h2 class="h5">Localizar venda</h2>
     <div class="input-group"><input class="form-control" @bind="_vendaIdTexto" placeholder="ID da venda no comprovante" aria-label="ID da venda" /><button class="btn btn-outline-primary" @onclick="BuscarAsync" disabled="@_carregando">Buscar</button></div>
@@ -15,6 +38,7 @@
 {
     <section class="card"><div class="card-body">
         <h2 class="h5">Venda @_venda.VendaId</h2><p>Concluída em @_venda.FinalizadaEmUtc.ToLocalTime().ToString("g").</p>
+        @if (_venda.ForaDoPrazo && !_venda.PodeAutorizarForaDoPrazo) { <div class="alert alert-warning">Esta venda está fora do prazo e seu usuário não tem a permissão específica para autorizar a devolução.</div> }
         <div class="table-responsive"><table class="table align-middle"><thead><tr><th>Produto</th><th>Vendida</th><th>Já devolvida</th><th>Devolver</th><th>Destino</th></tr></thead><tbody>
         @foreach (var item in _venda.Itens)
         {
@@ -25,20 +49,32 @@
             </tr>
         }
         </tbody></table></div>
-        <div class="mb-3"><label class="form-label" for="devolucao-motivo">Motivo (obrigatório)</label><textarea id="devolucao-motivo" class="form-control" maxlength="500" @bind="_motivo"></textarea></div>
+        <div class="mb-3"><label class="form-label" for="devolucao-motivo">Motivo (obrigatório)</label><select id="devolucao-motivo" class="form-select" @bind="_motivoId"><option value="">Selecione o motivo</option>@foreach (var motivo in _motivos?.Motivos.Where(x => x.Ativo) ?? []) { <option value="@motivo.Id">@motivo.Nome</option> }</select></div>
+        @if (_venda.ForaDoPrazo) { <div class="mb-3"><label class="form-label" for="devolucao-justificativa">Justificativa fora do prazo</label><textarea id="devolucao-justificativa" class="form-control" maxlength="500" @bind="_justificativaForaDoPrazo"></textarea></div> }
         <div class="form-check mb-3"><input id="devolucao-estorno" class="form-check-input" type="checkbox" @bind="_confirmouEstorno" /><label class="form-check-label" for="devolucao-estorno">Confirmo que a devolução financeira ao cliente foi realizada, incluindo eventual estorno externo.</label></div>
-        <button class="btn btn-danger" @onclick="ConfirmarAsync" disabled="@(_salvando || !_confirmouEstorno)">@(_salvando ? "Registrando..." : "Registrar devolução")</button>
+        <button class="btn btn-danger" @onclick="ConfirmarAsync" disabled="@(_salvando || !_confirmouEstorno || (_venda.ForaDoPrazo && !_venda.PodeAutorizarForaDoPrazo))">@(_salvando ? "Registrando..." : "Registrar devolução")</button>
     </div></section>
 }
 
 @code {
-    private string _vendaIdTexto = "", _motivo = "";
+    private string _vendaIdTexto = "", _nomeMotivo = "";
+    private string _justificativaForaDoPrazo = "";
+    private int _prazoDias = 30;
+    private bool _permiteForaDoPrazo;
+    private Guid? _motivoId, _motivoEditando;
+    private PdvApiClient.MotivosDevolucaoDto? _motivos;
     private PdvApiClient.DevolucaoVendaDto? _venda;
     private PdvApiClient.DevolucaoConcluidaDto? _resultado;
     private readonly Dictionary<Guid, decimal> _quantidades = [];
     private readonly Dictionary<Guid, int> _destinos = [];
     private string? _erro;
     private bool _carregando, _salvando, _confirmouEstorno;
+    protected override async Task OnInitializedAsync() => await CarregarMotivosAsync();
+    private async Task CarregarMotivosAsync()
+    {
+        try { _motivos = await Api.ListarMotivosDevolucaoAsync(); _prazoDias = _motivos.PrazoDias; _permiteForaDoPrazo = _motivos.PermiteForaDoPrazo; }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
+    }
     private async Task BuscarAsync()
     {
         _erro = null; _resultado = null; _venda = null;
@@ -56,14 +92,31 @@
     {
         if (_venda is null) return;
         var itens = _quantidades.Where(x => x.Value > 0).Select(x => new PdvApiClient.ItemDevolucaoRequest(x.Key, x.Value, _destinos[x.Key])).ToArray();
-        if (itens.Length == 0 || string.IsNullOrWhiteSpace(_motivo)) { _erro = "Informe ao menos um item e o motivo da devolução."; return; }
+        if (itens.Length == 0 || _motivoId is null || (_venda.ForaDoPrazo && string.IsNullOrWhiteSpace(_justificativaForaDoPrazo))) { _erro = "Informe itens, motivo e a justificativa exigida para devolução fora do prazo."; return; }
         _salvando = true; _erro = null;
         try
         {
-            _resultado = await Api.RegistrarDevolucaoAsync(_venda.VendaId, _motivo, itens, _confirmouEstorno);
-            _venda = null; _motivo = ""; _confirmouEstorno = false;
+            _resultado = await Api.RegistrarDevolucaoAsync(_venda.VendaId, _motivoId.Value, itens, _confirmouEstorno, _justificativaForaDoPrazo);
+            _venda = null; _motivoId = null; _confirmouEstorno = false; _justificativaForaDoPrazo = "";
         }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
         finally { _salvando = false; }
+    }
+    private void EditarMotivo(PdvApiClient.MotivoDevolucaoDto motivo) { _motivoEditando = motivo.Id; _nomeMotivo = motivo.Nome; }
+    private void LimparEdicaoMotivo() { _motivoEditando = null; _nomeMotivo = ""; }
+    private async Task SalvarMotivoAsync()
+    {
+        try { await Api.SalvarMotivoDevolucaoAsync(new PdvApiClient.MotivoDevolucaoRequest(_motivoEditando, _nomeMotivo)); LimparEdicaoMotivo(); _erro = null; await CarregarMotivosAsync(); }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
+    }
+    private async Task AlternarMotivoAsync(PdvApiClient.MotivoDevolucaoDto motivo)
+    {
+        try { await Api.SalvarMotivoDevolucaoAsync(new PdvApiClient.MotivoDevolucaoRequest(motivo.Id, motivo.Nome, !motivo.Ativo)); _erro = null; await CarregarMotivosAsync(); }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
+    }
+    private async Task SalvarPoliticaAsync()
+    {
+        try { await Api.SalvarPoliticaDevolucaoAsync(_prazoDias, _permiteForaDoPrazo); _erro = null; await CarregarMotivosAsync(); }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
     }
 }

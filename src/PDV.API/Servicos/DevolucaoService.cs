@@ -8,13 +8,73 @@ namespace PDV.API.Servicos;
 
 public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, AutorizacaoPermissaoService autorizacao)
 {
+    public async Task<MotivosDevolucaoDto> ListarMotivosAsync(CancellationToken ct)
+    {
+        var uid = atual.UsuarioId ?? throw new DevolucaoException(401, "Sessão inválida.");
+        var podeDevolver = await autorizacao.TemPermissaoAsync(uid, "venda.devolver", ct);
+        var podeGerenciar = await autorizacao.TemPermissaoAsync(uid, "devolucao.motivos.gerenciar", ct);
+        var podeGerenciarPolitica = await autorizacao.TemPermissaoAsync(uid, "devolucao.politica.gerenciar", ct);
+        if (!podeDevolver && !podeGerenciar && !podeGerenciarPolitica) throw new DevolucaoException(403, "Sem permissão para consultar motivos de devolução.");
+        var motivosQuery = db.MotivosDevolucao.AsNoTracking();
+        if (!podeGerenciar) motivosQuery = motivosQuery.Where(x => x.Ativo);
+        var motivos = await motivosQuery.OrderBy(x => x.Nome)
+            .Select(x => new MotivoDevolucaoDto(x.Id, x.Nome, x.Padrao, x.Ativo)).ToListAsync(ct);
+        var politica = await db.PoliticasDevolucao.AsNoTracking().SingleOrDefaultAsync(ct);
+        return new MotivosDevolucaoDto(motivos, podeGerenciar, politica?.PrazoDias ?? 30,
+            politica?.PermiteForaDoPrazo ?? false, podeGerenciarPolitica);
+    }
+
+    public async Task<MotivosDevolucaoDto> SalvarPoliticaAsync(AtualizarPoliticaDevolucaoRequest? request, CancellationToken ct)
+    {
+        var (uid, empresaId) = await ExigirGerenciarPoliticaAsync(ct);
+        if (request is null || request.PrazoDias is < 1 or > 365)
+            throw new DevolucaoException(400, "O prazo deve ficar entre 1 e 365 dias.");
+        var politica = await db.PoliticasDevolucao.SingleOrDefaultAsync(ct);
+        if (politica is null)
+        {
+            politica = new PoliticaDevolucao { EmpresaId = empresaId };
+            db.PoliticasDevolucao.Add(politica);
+        }
+        politica.PrazoDias = request.PrazoDias;
+        politica.PermiteForaDoPrazo = request.PermiteForaDoPrazo;
+        await db.SaveChangesAsync(ct);
+        var motivos = await db.MotivosDevolucao.AsNoTracking().OrderBy(x => x.Nome)
+            .Select(x => new MotivoDevolucaoDto(x.Id, x.Nome, x.Padrao, x.Ativo)).ToListAsync(ct);
+        var podeGerenciarMotivos = await autorizacao.TemPermissaoAsync(uid, "devolucao.motivos.gerenciar", ct);
+        return new MotivosDevolucaoDto(motivos, podeGerenciarMotivos, politica.PrazoDias, politica.PermiteForaDoPrazo, true);
+    }
+
+    public async Task<MotivoDevolucaoDto> SalvarMotivoAsync(MotivoDevolucaoRequest? request, CancellationToken ct)
+    {
+        var (uid, empresaId) = await ExigirGerenciarMotivosAsync(ct);
+        if (request is null || string.IsNullOrWhiteSpace(request.Nome) || request.Nome.Trim().Length > 100)
+            throw new DevolucaoException(400, "Informe um motivo com até 100 caracteres.");
+        var nome = request.Nome.Trim();
+        if (await db.MotivosDevolucao.AnyAsync(x => x.Nome == nome && x.Id != request.Id, ct))
+            throw new DevolucaoException(409, "Já existe um motivo com esse nome.");
+        var motivo = request.Id is Guid id ? await db.MotivosDevolucao.SingleOrDefaultAsync(x => x.Id == id, ct) : null;
+        if (request.Id is not null && motivo is null) throw new DevolucaoException(404, "Motivo não encontrado.");
+        if (motivo?.Padrao == true) throw new DevolucaoException(409, "Motivos padrão não podem ser editados ou inativados.");
+        if (motivo is null)
+        {
+            motivo = new MotivoDevolucao { EmpresaId = empresaId, Padrao = false };
+            db.MotivosDevolucao.Add(motivo);
+        }
+        motivo.Nome = nome; motivo.Ativo = request.Ativo;
+        await db.SaveChangesAsync(ct);
+        return new MotivoDevolucaoDto(motivo.Id, motivo.Nome, motivo.Padrao, motivo.Ativo);
+    }
+
     public async Task<DevolucaoVendaDto> ObterVendaAsync(Guid vendaId, CancellationToken ct)
     {
         var (uid, empresaId) = await ExigirPermissaoAsync(ct);
         var venda = await db.Vendas.AsNoTracking().SingleOrDefaultAsync(x => x.Id == vendaId &&
             x.Status == StatusVenda.Finalizada, ct) ?? throw new DevolucaoException(404, "Venda finalizada não encontrada.");
-        if (venda.FinalizadaEmUtc is null || venda.FinalizadaEmUtc < DateTime.UtcNow.AddDays(-30))
-            throw new DevolucaoException(409, "A venda está fora do prazo inicial de devolução de 30 dias.");
+        var dataFinalizada = venda.FinalizadaEmUtc ?? throw new DevolucaoException(409, "A venda não tem data de conclusão disponível.");
+        var politica = await db.PoliticasDevolucao.AsNoTracking().SingleOrDefaultAsync(ct);
+        var foraDoPrazo = dataFinalizada < DateTime.UtcNow.AddDays(-(politica?.PrazoDias ?? 30));
+        if (foraDoPrazo && politica?.PermiteForaDoPrazo != true)
+            throw new DevolucaoException(409, $"A venda está fora do prazo configurado de {politica?.PrazoDias ?? 30} dias.");
         var operacao = await db.OperacoesCaixa.AsNoTracking().SingleOrDefaultAsync(x => x.Id == venda.OperacaoCaixaId && x.EncerradoEmUtc == null, ct)
             ?? throw new DevolucaoException(409, "O caixa original precisa estar aberto para registrar a devolução.");
         if (!await db.UsuariosFiliais.AnyAsync(x => x.UsuarioId == uid && x.FilialId == venda.FilialId, ct))
@@ -23,15 +83,16 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
         var devolvidos = await db.ItensDevolucoesVendas.AsNoTracking().Where(x => x.EmpresaId == empresaId &&
             items.Select(i => i.Id).Contains(x.ItemVendaId)).GroupBy(x => x.ItemVendaId)
             .ToDictionaryAsync(g => g.Key, g => g.Sum(i => i.Quantidade), ct);
-        return new DevolucaoVendaDto(venda.Id, venda.FinalizadaEmUtc.Value,
+        var podeAutorizarForaDoPrazo = await autorizacao.TemPermissaoAsync(uid, "venda.devolver.fora.prazo", ct);
+        return new DevolucaoVendaDto(venda.Id, dataFinalizada,
             items.Select(i => new ItemDevolucaoDto(i.Id, i.DescricaoProduto, i.UnidadeMedida,
-                i.Quantidade, devolvidos.GetValueOrDefault(i.Id), i.PrecoUnitario)).ToArray());
+                i.Quantidade, devolvidos.GetValueOrDefault(i.Id), i.PrecoUnitario)).ToArray(), foraDoPrazo, podeAutorizarForaDoPrazo);
     }
 
     public async Task<DevolucaoConcluidaDto> RegistrarAsync(Guid vendaId, RegistrarDevolucaoRequest? request, CancellationToken ct)
     {
         var (uid, empresaId) = await ExigirPermissaoAsync(ct);
-        if (request is null || string.IsNullOrWhiteSpace(request.Motivo) || request.Motivo.Trim().Length > 500 ||
+        if (request is null || request.MotivoDevolucaoId == Guid.Empty ||
             request.Itens is null || request.Itens.Count == 0 || request.Itens.Any(i => i.Quantidade <= 0 || !Enum.IsDefined(i.Destino)) ||
             !request.ConfirmouEstornoFinanceiro)
             throw new DevolucaoException(400, "Informe motivo, itens, destino de cada item e confirme a regularização financeira.");
@@ -39,12 +100,20 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var venda = await db.Vendas.SingleOrDefaultAsync(x => x.Id == vendaId && x.Status == StatusVenda.Finalizada, ct)
             ?? throw new DevolucaoException(404, "Venda finalizada não encontrada.");
-        if (venda.FinalizadaEmUtc is null || venda.FinalizadaEmUtc < DateTime.UtcNow.AddDays(-30))
-            throw new DevolucaoException(409, "A venda está fora do prazo inicial de devolução de 30 dias.");
+        var dataFinalizada = venda.FinalizadaEmUtc ?? throw new DevolucaoException(409, "A venda não tem data de conclusão disponível.");
+        var politica = await db.PoliticasDevolucao.SingleOrDefaultAsync(ct);
+        var foraDoPrazo = dataFinalizada < DateTime.UtcNow.AddDays(-(politica?.PrazoDias ?? 30));
+        if (foraDoPrazo && politica?.PermiteForaDoPrazo != true)
+            throw new DevolucaoException(409, $"A venda está fora do prazo configurado de {politica?.PrazoDias ?? 30} dias.");
+        if (foraDoPrazo && (!await autorizacao.TemPermissaoAsync(uid, "venda.devolver.fora.prazo", ct) ||
+            string.IsNullOrWhiteSpace(request.JustificativaForaDoPrazo) || request.JustificativaForaDoPrazo.Trim().Length > 500))
+            throw new DevolucaoException(403, "A devolução fora do prazo requer autorização específica e justificativa de até 500 caracteres.");
         var operacao = await db.OperacoesCaixa.SingleOrDefaultAsync(x => x.Id == venda.OperacaoCaixaId && x.EncerradoEmUtc == null, ct)
             ?? throw new DevolucaoException(409, "O caixa original precisa estar aberto para registrar a devolução.");
         if (!await db.UsuariosFiliais.AnyAsync(x => x.UsuarioId == uid && x.FilialId == venda.FilialId, ct))
             throw new DevolucaoException(404, "Venda não encontrada.");
+        var motivoDevolucao = await db.MotivosDevolucao.SingleOrDefaultAsync(x => x.Id == request.MotivoDevolucaoId && x.Ativo, ct)
+            ?? throw new DevolucaoException(400, "Selecione um motivo de devolução ativo.");
         var solicitados = request.Itens.GroupBy(i => i.ItemVendaId).ToDictionary(g => g.Key,
             g => new ItemDevolucaoSolicitado(g.Key, g.Sum(i => i.Quantidade), g.First().Destino));
         if (solicitados.Count != request.Itens.Count)
@@ -75,8 +144,9 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
         var devolucao = new DevolucaoVenda
         {
             EmpresaId = empresaId, FilialId = venda.FilialId, VendaId = venda.Id,
-            OperacaoCaixaId = operacao.Id, UsuarioId = uid, Motivo = request.Motivo.Trim(),
-            EstornoFinanceiroConfirmado = true, DevolvidaEmUtc = DateTime.UtcNow
+            OperacaoCaixaId = operacao.Id, UsuarioId = uid, MotivoDevolucaoId = motivoDevolucao.Id, Motivo = motivoDevolucao.Nome,
+            EstornoFinanceiroConfirmado = true, DevolvidaEmUtc = DateTime.UtcNow,
+            ForaDoPrazo = foraDoPrazo, JustificativaForaDoPrazo = foraDoPrazo ? request.JustificativaForaDoPrazo!.Trim() : null
         };
         db.DevolucoesVendas.Add(devolucao);
         foreach (var (itemId, solicitado) in solicitados)
@@ -101,7 +171,7 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
                     EmpresaId = empresaId, FilialId = venda.FilialId, ProdutoId = item.ProdutoId, SolicitanteId = uid,
                     Tipo = TipoMovimentoEstoque.EntradaDevolucao, Situacao = SituacaoMovimentoEstoque.Concluido,
                     Quantidade = solicitado.Quantidade, SaldoAnterior = anterior, SaldoResultante = saldo.Quantidade,
-                    Justificativa = $"Devolução {devolucao.Id}: {request.Motivo.Trim()}",
+                    Justificativa = $"Devolução {devolucao.Id}: {motivoDevolucao.Nome}",
                     SolicitadoEmUtc = devolucao.DevolvidaEmUtc, ConcluidoEmUtc = devolucao.DevolvidaEmUtc
                 });
             }
@@ -133,11 +203,35 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
         if (!await autorizacao.TemPermissaoAsync(uid, "venda.devolver", ct)) throw new DevolucaoException(403, "Sem permissão para registrar devoluções.");
         return (uid, empresa);
     }
+
+    private async Task<(Guid UsuarioId, Guid EmpresaId)> ExigirGerenciarMotivosAsync(CancellationToken ct)
+    {
+        var uid = atual.UsuarioId is Guid id && id != Guid.Empty ? id : throw new DevolucaoException(401, "Sessão inválida.");
+        var empresa = atual.EmpresaId is Guid eid && eid != Guid.Empty ? eid : throw new DevolucaoException(401, "Empresa da sessão indisponível.");
+        if (!await autorizacao.TemPermissaoAsync(uid, "devolucao.motivos.gerenciar", ct))
+            throw new DevolucaoException(403, "Sem permissão para gerenciar motivos de devolução.");
+        return (uid, empresa);
+    }
+
+    private async Task<(Guid UsuarioId, Guid EmpresaId)> ExigirGerenciarPoliticaAsync(CancellationToken ct)
+    {
+        var uid = atual.UsuarioId is Guid id && id != Guid.Empty ? id : throw new DevolucaoException(401, "Sessão inválida.");
+        var empresa = atual.EmpresaId is Guid eid && eid != Guid.Empty ? eid : throw new DevolucaoException(401, "Empresa da sessão indisponível.");
+        if (!await autorizacao.TemPermissaoAsync(uid, "devolucao.politica.gerenciar", ct))
+            throw new DevolucaoException(403, "Sem permissão para configurar a política de devoluções.");
+        return (uid, empresa);
+    }
 }
 
 public sealed record ItemDevolucaoSolicitado(Guid ItemVendaId, decimal Quantidade, DestinoItemDevolvido Destino);
-public sealed record RegistrarDevolucaoRequest(string Motivo, IReadOnlyList<ItemDevolucaoSolicitado> Itens, bool ConfirmouEstornoFinanceiro);
+public sealed record RegistrarDevolucaoRequest(Guid MotivoDevolucaoId, IReadOnlyList<ItemDevolucaoSolicitado> Itens, bool ConfirmouEstornoFinanceiro, string? JustificativaForaDoPrazo = null);
+public sealed record MotivoDevolucaoDto(Guid Id, string Nome, bool Padrao, bool Ativo);
+public sealed record MotivosDevolucaoDto(IReadOnlyList<MotivoDevolucaoDto> Motivos, bool PodeGerenciar,
+    int PrazoDias, bool PermiteForaDoPrazo, bool PodeGerenciarPolitica);
+public sealed record MotivoDevolucaoRequest(Guid? Id, string Nome, bool Ativo = true);
+public sealed record AtualizarPoliticaDevolucaoRequest(int PrazoDias, bool PermiteForaDoPrazo);
 public sealed record ItemDevolucaoDto(Guid ItemVendaId, string Descricao, string Unidade, decimal Vendida, decimal JaDevolvida, decimal PrecoUnitario);
-public sealed record DevolucaoVendaDto(Guid VendaId, DateTime FinalizadaEmUtc, IReadOnlyList<ItemDevolucaoDto> Itens);
+public sealed record DevolucaoVendaDto(Guid VendaId, DateTime FinalizadaEmUtc, IReadOnlyList<ItemDevolucaoDto> Itens,
+    bool ForaDoPrazo, bool PodeAutorizarForaDoPrazo);
 public sealed record DevolucaoConcluidaDto(Guid DevolucaoId, decimal Total, DateTime DevolvidaEmUtc);
 public sealed class DevolucaoException(int statusCode, string message) : Exception(message) { public int StatusCode { get; } = statusCode; }

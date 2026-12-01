@@ -212,6 +212,9 @@ public sealed class ProvisionamentoInicialService(
             new Permissao { Codigo = "usuarios.gerenciar", Descricao = "Gerenciar usuários" },
             new Permissao { Codigo = "venda.cancelar", Descricao = "Cancelar vendas" },
             new Permissao { Codigo = "venda.devolver", Descricao = "Registrar devoluções de vendas" },
+            new Permissao { Codigo = "devolucao.motivos.gerenciar", Descricao = "Gerenciar motivos personalizados de devolução" },
+            new Permissao { Codigo = "devolucao.politica.gerenciar", Descricao = "Configurar política de devoluções" },
+            new Permissao { Codigo = "venda.devolver.fora.prazo", Descricao = "Autorizar devoluções fora do prazo configurado" },
             new Permissao { Codigo = "venda.item.remover", Descricao = "Remover itens de vendas em andamento" },
             new Permissao { Codigo = "venda.suspender", Descricao = "Suspender vendas próprias" },
             new Permissao { Codigo = "venda.retomar", Descricao = "Retomar vendas próprias" },
@@ -259,6 +262,8 @@ public sealed class ProvisionamentoInicialService(
         db.Filiais.Add(filial);
         db.Planos.Add(plano);
         db.Permissoes.AddRange(permissoes);
+        db.MotivosDevolucao.AddRange(new[] { "Produto com defeito", "Produto diferente do pedido", "Desistência da compra", "Troca de tamanho ou modelo", "Outro motivo" }
+            .Select(nome => new MotivoDevolucao { EmpresaId = empresa.Id, Nome = nome, Padrao = true, Ativo = true }));
         db.Perfis.AddRange(perfis);
         var permissoesGerente = permissoes.Where(x => x.Codigo is
             "estoque.consultar" or
@@ -274,6 +279,8 @@ public sealed class ProvisionamentoInicialService(
             "caixa.consultar" or "caixa.configurar" or "caixa.abrir" or "caixa.fechar" or "caixa.movimentar" or "venda.item.remover" or
             "venda.suspender" or "venda.retomar" or "venda.suspensa.consultar" or "venda.devolver");
         var permissoesGerenteClientes = permissoes.Where(x => x.Codigo is "clientes.consultar" or "clientes.gerenciar");
+        var permissaoGerenciarMotivos = permissoes.Where(x => x.Codigo == "devolucao.motivos.gerenciar");
+        var permissoesPoliticaDevolucao = permissoes.Where(x => x.Codigo is "devolucao.politica.gerenciar" or "venda.devolver.fora.prazo");
         var permissoesOperadorClientes = permissoes.Where(x => x.Codigo == "clientes.consultar");
         var permissoesEstoquistaClientes = permissoes.Where(x => x.Codigo == "clientes.consultar");
         var permissoesOperadorCaixa = permissoes.Where(x => x.Codigo is
@@ -304,6 +311,18 @@ public sealed class ProvisionamentoInicialService(
                 PermissaoId = permissao.Id
             }))
             .Concat(permissoesGerenteClientes.Select(permissao => new PerfilPermissao
+            {
+                EmpresaId = empresa.Id,
+                PerfilId = gerente.Id,
+                PermissaoId = permissao.Id
+            }))
+            .Concat(permissaoGerenciarMotivos.Select(permissao => new PerfilPermissao
+            {
+                EmpresaId = empresa.Id,
+                PerfilId = gerente.Id,
+                PermissaoId = permissao.Id
+            }))
+            .Concat(permissoesPoliticaDevolucao.Select(permissao => new PerfilPermissao
             {
                 EmpresaId = empresa.Id,
                 PerfilId = gerente.Id,

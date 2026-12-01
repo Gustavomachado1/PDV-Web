@@ -350,12 +350,39 @@ internal class DevolucaoVendaConfig : IEntityTypeConfiguration<DevolucaoVenda>
     {
         b.Property(x => x.Motivo).HasMaxLength(500).IsRequired();
         b.Property(x => x.EstornoFinanceiroConfirmado).IsRequired();
+        b.Property(x => x.ForaDoPrazo).IsRequired();
+        b.Property(x => x.JustificativaForaDoPrazo).HasMaxLength(500);
         b.HasAlternateKey(x => new { x.EmpresaId, x.FilialId, x.Id });
         b.HasIndex(x => new { x.EmpresaId, x.VendaId, x.DevolvidaEmUtc });
         b.HasOne<Venda>().WithMany().HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.VendaId })
             .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasOne<MotivoDevolucao>().WithMany().HasForeignKey(x => new { x.EmpresaId, x.MotivoDevolucaoId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
         b.HasOne<OperacaoCaixa>().WithMany().HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.OperacaoCaixaId })
             .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+    }
+}
+
+internal class MotivoDevolucaoConfig : IEntityTypeConfiguration<MotivoDevolucao>
+{
+    public void Configure(EntityTypeBuilder<MotivoDevolucao> b)
+    {
+        b.Property(x => x.Nome).HasMaxLength(100).IsRequired();
+        b.Property(x => x.Padrao).IsRequired();
+        b.Property(x => x.Ativo).IsRequired();
+        b.HasAlternateKey(x => new { x.EmpresaId, x.Id });
+        b.HasIndex(x => new { x.EmpresaId, x.Nome }).IsUnique();
+    }
+}
+
+internal class PoliticaDevolucaoConfig : IEntityTypeConfiguration<PoliticaDevolucao>
+{
+    public void Configure(EntityTypeBuilder<PoliticaDevolucao> b)
+    {
+        b.Property(x => x.PrazoDias).IsRequired();
+        b.Property(x => x.PermiteForaDoPrazo).IsRequired();
+        b.HasIndex(x => x.EmpresaId).IsUnique();
+        b.ToTable(t => t.HasCheckConstraint("CK_PoliticasDevolucao_PrazoDias", "[PrazoDias] BETWEEN 1 AND 365"));
     }
 }
 

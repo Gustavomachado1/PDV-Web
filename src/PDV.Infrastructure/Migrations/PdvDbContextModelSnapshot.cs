@@ -505,10 +505,20 @@ namespace PDV.Infrastructure.Migrations
                     b.Property<Guid>("FilialId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("ForaDoPrazo")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("JustificativaForaDoPrazo")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<string>("Motivo")
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid?>("MotivoDevolucaoId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("OperacaoCaixaId")
                         .HasColumnType("uniqueidentifier");
@@ -526,6 +536,8 @@ namespace PDV.Infrastructure.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("EmpresaId", "MotivoDevolucaoId");
 
                     b.HasIndex("EmpresaId", "FilialId", "OperacaoCaixaId");
 
@@ -927,6 +939,43 @@ namespace PDV.Infrastructure.Migrations
                     b.HasIndex("EmpresaId", "OcorridoEmUtc");
 
                     b.ToTable("LogsAutenticacao");
+                });
+
+            modelBuilder.Entity("PDV.Domain.MotivoDevolucao", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("Ativo")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Nome")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("Padrao")
+                        .HasColumnType("bit");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmpresaId", "Nome")
+                        .IsUnique();
+
+                    b.ToTable("MotivosDevolucao");
                 });
 
             modelBuilder.Entity("PDV.Domain.MovimentacaoCaixa", b =>
@@ -1385,6 +1434,41 @@ namespace PDV.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("Planos");
+                });
+
+            modelBuilder.Entity("PDV.Domain.PoliticaDevolucao", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("PermiteForaDoPrazo")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("PrazoDias")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmpresaId")
+                        .IsUnique();
+
+                    b.ToTable("PoliticasDevolucao", t =>
+                        {
+                            t.HasCheckConstraint("CK_PoliticasDevolucao_PrazoDias", "[PrazoDias] BETWEEN 1 AND 365");
+                        });
                 });
 
             modelBuilder.Entity("PDV.Domain.Produto", b =>
@@ -1922,6 +2006,12 @@ namespace PDV.Infrastructure.Migrations
 
             modelBuilder.Entity("PDV.Domain.DevolucaoVenda", b =>
                 {
+                    b.HasOne("PDV.Domain.MotivoDevolucao", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "MotivoDevolucaoId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("PDV.Domain.OperacaoCaixa", null)
                         .WithMany()
                         .HasForeignKey("EmpresaId", "FilialId", "OperacaoCaixaId")

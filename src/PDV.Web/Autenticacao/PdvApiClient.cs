@@ -66,10 +66,17 @@ public sealed class PdvApiClient(
         => GetAsync<IReadOnlyList<CompraClienteDto>>($"api/clientes/{id}/historico", ct);
     public Task<DevolucaoVendaDto> ObterVendaParaDevolucaoAsync(Guid id, CancellationToken ct = default)
         => GetAsync<DevolucaoVendaDto>($"api/devolucoes/vendas/{id}", ct);
-    public Task<DevolucaoConcluidaDto> RegistrarDevolucaoAsync(Guid id, string motivo,
-        IReadOnlyList<ItemDevolucaoRequest> itens, bool confirmou, CancellationToken ct = default)
+    public Task<DevolucaoConcluidaDto> RegistrarDevolucaoAsync(Guid id, Guid motivoId,
+        IReadOnlyList<ItemDevolucaoRequest> itens, bool confirmou, string? justificativaForaDoPrazo, CancellationToken ct = default)
         => SendAsync<DevolucaoConcluidaDto>(HttpMethod.Post, $"api/devolucoes/vendas/{id}",
-            new RegistrarDevolucaoRequest(motivo, itens, confirmou), ct);
+            new RegistrarDevolucaoRequest(motivoId, itens, confirmou, justificativaForaDoPrazo), ct);
+    public Task<MotivosDevolucaoDto> ListarMotivosDevolucaoAsync(CancellationToken ct = default)
+        => GetAsync<MotivosDevolucaoDto>("api/devolucoes/motivos", ct);
+    public Task<MotivoDevolucaoDto> SalvarMotivoDevolucaoAsync(MotivoDevolucaoRequest request, CancellationToken ct = default)
+        => SendAsync<MotivoDevolucaoDto>(request.Id is null ? HttpMethod.Post : HttpMethod.Put,
+            request.Id is Guid id ? $"api/devolucoes/motivos/{id}" : "api/devolucoes/motivos", request, ct);
+    public Task SalvarPoliticaDevolucaoAsync(int prazoDias, bool permiteForaDoPrazo, CancellationToken ct = default)
+        => SendAsync<object>(HttpMethod.Put, "api/devolucoes/politica", new AtualizarPoliticaDevolucaoRequest(prazoDias, permiteForaDoPrazo), ct);
 
     public Task<CarrinhoDto> RetomarVendaAsync(Guid caixaId, Guid vendaId, string? login,
         string? senha, CancellationToken ct = default)
@@ -134,11 +141,16 @@ public sealed class PdvApiClient(
     public sealed record ClienteRequest(Guid? Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo = true);
     public sealed record ClienteDto(Guid Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo);
     public sealed record CompraClienteDto(Guid VendaId, DateTime? FinalizadaEmUtc, int Status, decimal Total);
-    public sealed record DevolucaoVendaDto(Guid VendaId, DateTime FinalizadaEmUtc, IReadOnlyList<ItemDevolucaoDto> Itens);
+    public sealed record DevolucaoVendaDto(Guid VendaId, DateTime FinalizadaEmUtc, IReadOnlyList<ItemDevolucaoDto> Itens,
+        bool ForaDoPrazo, bool PodeAutorizarForaDoPrazo);
     public sealed record ItemDevolucaoDto(Guid ItemVendaId, string Descricao, string Unidade, decimal Vendida, decimal JaDevolvida, decimal PrecoUnitario);
     public sealed record ItemDevolucaoRequest(Guid ItemVendaId, decimal Quantidade, int Destino);
-    public sealed record RegistrarDevolucaoRequest(string Motivo, IReadOnlyList<ItemDevolucaoRequest> Itens, bool ConfirmouEstornoFinanceiro);
+    public sealed record RegistrarDevolucaoRequest(Guid MotivoDevolucaoId, IReadOnlyList<ItemDevolucaoRequest> Itens, bool ConfirmouEstornoFinanceiro, string? JustificativaForaDoPrazo);
     public sealed record DevolucaoConcluidaDto(Guid DevolucaoId, decimal Total, DateTime DevolvidaEmUtc);
+    public sealed record MotivoDevolucaoDto(Guid Id, string Nome, bool Padrao, bool Ativo);
+    public sealed record MotivosDevolucaoDto(IReadOnlyList<MotivoDevolucaoDto> Motivos, bool PodeGerenciar, int PrazoDias, bool PermiteForaDoPrazo, bool PodeGerenciarPolitica);
+    public sealed record AtualizarPoliticaDevolucaoRequest(int PrazoDias, bool PermiteForaDoPrazo);
+    public sealed record MotivoDevolucaoRequest(Guid? Id, string Nome, bool Ativo = true);
     public sealed record FinalizacaoDto(Guid VendaId, DateTime FinalizadaEmUtc, decimal Total, decimal Troco,
         IReadOnlyList<ItemComprovanteDto> Itens, IReadOnlyList<PagamentoComprovanteDto> Pagamentos);
     public sealed record ItemComprovanteDto(string Descricao, string UnidadeMedida,

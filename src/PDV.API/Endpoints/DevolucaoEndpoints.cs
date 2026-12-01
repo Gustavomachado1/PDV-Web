@@ -7,6 +7,13 @@ public static class DevolucaoEndpoints
     public static IEndpointRouteBuilder MapDevolucaoEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var api = endpoints.MapGroup("/api/devolucoes").RequireAuthorization();
+        api.MapPut("/politica", async (AtualizarPoliticaDevolucaoRequest request, DevolucaoService s, CancellationToken ct) =>
+            await Executar(() => s.SalvarPoliticaAsync(request, ct)));
+        api.MapGet("/motivos", async (DevolucaoService s, CancellationToken ct) => await Executar(() => s.ListarMotivosAsync(ct)));
+        api.MapPost("/motivos", async (MotivoDevolucaoRequest request, DevolucaoService s, CancellationToken ct) =>
+            await Executar(() => s.SalvarMotivoAsync(request, ct)));
+        api.MapPut("/motivos/{id:guid}", async (Guid id, MotivoDevolucaoRequest request, DevolucaoService s, CancellationToken ct) =>
+            await Executar(() => s.SalvarMotivoAsync(request with { Id = id }, ct)));
         api.MapGet("/vendas/{vendaId:guid}", async (Guid vendaId, DevolucaoService s, CancellationToken ct) =>
             await Executar(() => s.ObterVendaAsync(vendaId, ct)));
         api.MapPost("/vendas/{vendaId:guid}", async (Guid vendaId, RegistrarDevolucaoRequest request, DevolucaoService s, CancellationToken ct) =>
