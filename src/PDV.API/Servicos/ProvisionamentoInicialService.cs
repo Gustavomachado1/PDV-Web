@@ -211,6 +211,7 @@ public sealed class ProvisionamentoInicialService(
             new Permissao { Codigo = "clientes.gerenciar", Descricao = "Cadastrar e atualizar clientes" },
             new Permissao { Codigo = "usuarios.gerenciar", Descricao = "Gerenciar usuários" },
             new Permissao { Codigo = "venda.cancelar", Descricao = "Cancelar vendas" },
+            new Permissao { Codigo = "venda.devolver", Descricao = "Registrar devoluções de vendas" },
             new Permissao { Codigo = "venda.item.remover", Descricao = "Remover itens de vendas em andamento" },
             new Permissao { Codigo = "venda.suspender", Descricao = "Suspender vendas próprias" },
             new Permissao { Codigo = "venda.retomar", Descricao = "Retomar vendas próprias" },
@@ -271,7 +272,7 @@ public sealed class ProvisionamentoInicialService(
             "estoque.inventario.gerenciar");
         var permissoesGerenteCaixa = permissoes.Where(x => x.Codigo is
             "caixa.consultar" or "caixa.configurar" or "caixa.abrir" or "caixa.fechar" or "caixa.movimentar" or "venda.item.remover" or
-            "venda.suspender" or "venda.retomar" or "venda.suspensa.consultar");
+            "venda.suspender" or "venda.retomar" or "venda.suspensa.consultar" or "venda.devolver");
         var permissoesGerenteClientes = permissoes.Where(x => x.Codigo is "clientes.consultar" or "clientes.gerenciar");
         var permissoesOperadorClientes = permissoes.Where(x => x.Codigo == "clientes.consultar");
         var permissoesEstoquistaClientes = permissoes.Where(x => x.Codigo == "clientes.consultar");

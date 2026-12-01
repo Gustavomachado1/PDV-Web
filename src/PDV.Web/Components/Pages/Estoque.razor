@@ -617,6 +617,7 @@ else
     private static string NomeTipo(TipoMovimentoEstoque tipo) => tipo switch
     {
         TipoMovimentoEstoque.EntradaManual => "Entrada",
+        TipoMovimentoEstoque.EntradaDevolucao => "Entrada por devolução",
         TipoMovimentoEstoque.SaidaManual => "Saída",
         TipoMovimentoEstoque.AjusteInventario => "Ajuste de inventário",
         _ => "Movimentação"

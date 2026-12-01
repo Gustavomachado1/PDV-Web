@@ -46,6 +46,8 @@ public sealed class PdvService(
         if (!await db.UsuariosFiliais.AnyAsync(x => x.UsuarioId == usuarioId && x.FilialId == venda.FilialId, ct))
             throw PdvException.NaoEncontrado("O caixa não está disponível para este usuário.");
         var estornada = venda.Status == StatusVenda.Finalizada;
+        if (estornada && await db.DevolucoesVendas.AnyAsync(x => x.VendaId == venda.Id, ct))
+            throw PdvException.Conflito("A venda possui devolução registrada e não pode ser cancelada integralmente.");
         if (estornada)
         {
             if (request?.ConfirmouEstornoFinanceiro != true)

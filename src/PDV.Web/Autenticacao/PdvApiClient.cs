@@ -64,6 +64,12 @@ public sealed class PdvApiClient(
             cliente.Id is Guid id ? $"api/clientes/{id}" : "api/clientes", cliente, ct);
     public Task<IReadOnlyList<CompraClienteDto>> HistoricoClienteAsync(Guid id, CancellationToken ct = default)
         => GetAsync<IReadOnlyList<CompraClienteDto>>($"api/clientes/{id}/historico", ct);
+    public Task<DevolucaoVendaDto> ObterVendaParaDevolucaoAsync(Guid id, CancellationToken ct = default)
+        => GetAsync<DevolucaoVendaDto>($"api/devolucoes/vendas/{id}", ct);
+    public Task<DevolucaoConcluidaDto> RegistrarDevolucaoAsync(Guid id, string motivo,
+        IReadOnlyList<ItemDevolucaoRequest> itens, bool confirmou, CancellationToken ct = default)
+        => SendAsync<DevolucaoConcluidaDto>(HttpMethod.Post, $"api/devolucoes/vendas/{id}",
+            new RegistrarDevolucaoRequest(motivo, itens, confirmou), ct);
 
     public Task<CarrinhoDto> RetomarVendaAsync(Guid caixaId, Guid vendaId, string? login,
         string? senha, CancellationToken ct = default)
@@ -128,6 +134,11 @@ public sealed class PdvApiClient(
     public sealed record ClienteRequest(Guid? Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo = true);
     public sealed record ClienteDto(Guid Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo);
     public sealed record CompraClienteDto(Guid VendaId, DateTime? FinalizadaEmUtc, int Status, decimal Total);
+    public sealed record DevolucaoVendaDto(Guid VendaId, DateTime FinalizadaEmUtc, IReadOnlyList<ItemDevolucaoDto> Itens);
+    public sealed record ItemDevolucaoDto(Guid ItemVendaId, string Descricao, string Unidade, decimal Vendida, decimal JaDevolvida, decimal PrecoUnitario);
+    public sealed record ItemDevolucaoRequest(Guid ItemVendaId, decimal Quantidade, int Destino);
+    public sealed record RegistrarDevolucaoRequest(string Motivo, IReadOnlyList<ItemDevolucaoRequest> Itens, bool ConfirmouEstornoFinanceiro);
+    public sealed record DevolucaoConcluidaDto(Guid DevolucaoId, decimal Total, DateTime DevolvidaEmUtc);
     public sealed record FinalizacaoDto(Guid VendaId, DateTime FinalizadaEmUtc, decimal Total, decimal Troco,
         IReadOnlyList<ItemComprovanteDto> Itens, IReadOnlyList<PagamentoComprovanteDto> Pagamentos);
     public sealed record ItemComprovanteDto(string Descricao, string UnidadeMedida,

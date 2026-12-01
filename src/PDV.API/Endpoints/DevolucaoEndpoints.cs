@@ -1,0 +1,24 @@
+using PDV.API.Servicos;
+
+namespace PDV.API.Endpoints;
+
+public static class DevolucaoEndpoints
+{
+    public static IEndpointRouteBuilder MapDevolucaoEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        var api = endpoints.MapGroup("/api/devolucoes").RequireAuthorization();
+        api.MapGet("/vendas/{vendaId:guid}", async (Guid vendaId, DevolucaoService s, CancellationToken ct) =>
+            await Executar(() => s.ObterVendaAsync(vendaId, ct)));
+        api.MapPost("/vendas/{vendaId:guid}", async (Guid vendaId, RegistrarDevolucaoRequest request, DevolucaoService s, CancellationToken ct) =>
+            await Executar(() => s.RegistrarAsync(vendaId, request, ct)));
+        return endpoints;
+    }
+    private static async Task<IResult> Executar<T>(Func<Task<T>> action)
+    {
+        try { return Results.Ok(await action()); }
+        catch (DevolucaoException e) { return e.StatusCode switch {
+            400 => Results.ValidationProblem(new Dictionary<string,string[]> { ["devolucao"] = [e.Message] }),
+            401 => Results.Unauthorized(), 403 => Results.Forbid(), 404 => Results.NotFound(new { detail = e.Message }),
+            409 => Results.Conflict(new { detail = e.Message }), _ => Results.Problem(statusCode: e.StatusCode) }; }
+    }
+}

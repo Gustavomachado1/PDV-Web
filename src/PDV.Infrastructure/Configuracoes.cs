@@ -344,6 +344,50 @@ internal class ClienteConfig : IEntityTypeConfiguration<Cliente>
     }
 }
 
+internal class DevolucaoVendaConfig : IEntityTypeConfiguration<DevolucaoVenda>
+{
+    public void Configure(EntityTypeBuilder<DevolucaoVenda> b)
+    {
+        b.Property(x => x.Motivo).HasMaxLength(500).IsRequired();
+        b.Property(x => x.EstornoFinanceiroConfirmado).IsRequired();
+        b.HasAlternateKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasIndex(x => new { x.EmpresaId, x.VendaId, x.DevolvidaEmUtc });
+        b.HasOne<Venda>().WithMany().HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.VendaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasOne<OperacaoCaixa>().WithMany().HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.OperacaoCaixaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+    }
+}
+
+internal class ItemDevolucaoVendaConfig : IEntityTypeConfiguration<ItemDevolucaoVenda>
+{
+    public void Configure(EntityTypeBuilder<ItemDevolucaoVenda> b)
+    {
+        b.Property(x => x.DescricaoProduto).HasMaxLength(200).IsRequired();
+        b.Property(x => x.Quantidade).HasPrecision(18, 6);
+        b.Property(x => x.PrecoUnitario).HasPrecision(18, 2);
+        b.Property(x => x.Subtotal).HasPrecision(18, 2);
+        b.Property(x => x.Destino).IsRequired();
+        b.HasIndex(x => new { x.EmpresaId, x.ItemVendaId });
+        b.HasOne<DevolucaoVenda>().WithMany().HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.DevolucaoVendaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasOne<ItemVenda>().WithMany().HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.ItemVendaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+    }
+}
+
+internal class PagamentoDevolucaoVendaConfig : IEntityTypeConfiguration<PagamentoDevolucaoVenda>
+{
+    public void Configure(EntityTypeBuilder<PagamentoDevolucaoVenda> b)
+    {
+        b.Property(x => x.Forma).IsRequired();
+        b.Property(x => x.Valor).HasPrecision(18, 2);
+        b.Property(x => x.EstornoExternoConfirmado).IsRequired();
+        b.HasOne<DevolucaoVenda>().WithMany().HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.DevolucaoVendaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+    }
+}
+
 internal class ItemVendaConfig : IEntityTypeConfiguration<ItemVenda>
 {
     public void Configure(EntityTypeBuilder<ItemVenda> b)

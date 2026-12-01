@@ -1,0 +1,69 @@
+@page "/devolucoes"
+@using PDV.Web.Autenticacao
+@inject PdvApiClient Api
+
+<PageTitle>Devoluções</PageTitle>
+<h1 class="mb-4">Devoluções</h1>
+<div class="alert alert-info">Nesta etapa, a venda precisa ter até 30 dias e o caixa original deve continuar aberto. Faça a devolução do valor ao cliente pelos meios necessários antes de confirmar.</div>
+@if (_erro is not null) { <div class="alert alert-danger" role="alert">@_erro</div> }
+@if (_resultado is not null) { <div class="alert alert-success" role="status">Devolução registrada. Total: @_resultado.Total.ToString("C2").</div> }
+<section class="card mb-4"><div class="card-body">
+    <h2 class="h5">Localizar venda</h2>
+    <div class="input-group"><input class="form-control" @bind="_vendaIdTexto" placeholder="ID da venda no comprovante" aria-label="ID da venda" /><button class="btn btn-outline-primary" @onclick="BuscarAsync" disabled="@_carregando">Buscar</button></div>
+</div></section>
+@if (_venda is not null)
+{
+    <section class="card"><div class="card-body">
+        <h2 class="h5">Venda @_venda.VendaId</h2><p>Concluída em @_venda.FinalizadaEmUtc.ToLocalTime().ToString("g").</p>
+        <div class="table-responsive"><table class="table align-middle"><thead><tr><th>Produto</th><th>Vendida</th><th>Já devolvida</th><th>Devolver</th><th>Destino</th></tr></thead><tbody>
+        @foreach (var item in _venda.Itens)
+        {
+            var restante = item.Vendida - item.JaDevolvida;
+            <tr><td>@item.Descricao</td><td>@item.Vendida.ToString("0.######") @item.Unidade</td><td>@item.JaDevolvida.ToString("0.######")</td>
+                <td><input class="form-control" type="number" min="0" max="@restante" step="0.000001" @bind="_quantidades[item.ItemVendaId]" /></td>
+                <td><select class="form-select" @bind="_destinos[item.ItemVendaId]"><option value="1">Retornar ao estoque</option><option value="2">Descartar</option></select></td>
+            </tr>
+        }
+        </tbody></table></div>
+        <div class="mb-3"><label class="form-label" for="devolucao-motivo">Motivo (obrigatório)</label><textarea id="devolucao-motivo" class="form-control" maxlength="500" @bind="_motivo"></textarea></div>
+        <div class="form-check mb-3"><input id="devolucao-estorno" class="form-check-input" type="checkbox" @bind="_confirmouEstorno" /><label class="form-check-label" for="devolucao-estorno">Confirmo que a devolução financeira ao cliente foi realizada, incluindo eventual estorno externo.</label></div>
+        <button class="btn btn-danger" @onclick="ConfirmarAsync" disabled="@(_salvando || !_confirmouEstorno)">@(_salvando ? "Registrando..." : "Registrar devolução")</button>
+    </div></section>
+}
+
+@code {
+    private string _vendaIdTexto = "", _motivo = "";
+    private PdvApiClient.DevolucaoVendaDto? _venda;
+    private PdvApiClient.DevolucaoConcluidaDto? _resultado;
+    private readonly Dictionary<Guid, decimal> _quantidades = [];
+    private readonly Dictionary<Guid, int> _destinos = [];
+    private string? _erro;
+    private bool _carregando, _salvando, _confirmouEstorno;
+    private async Task BuscarAsync()
+    {
+        _erro = null; _resultado = null; _venda = null;
+        if (!Guid.TryParse(_vendaIdTexto, out var vendaId)) { _erro = "Informe o identificador da venda."; return; }
+        _carregando = true;
+        try
+        {
+            _venda = await Api.ObterVendaParaDevolucaoAsync(vendaId);
+            foreach (var item in _venda.Itens) { _quantidades[item.ItemVendaId] = 0m; _destinos[item.ItemVendaId] = 1; }
+        }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
+        finally { _carregando = false; }
+    }
+    private async Task ConfirmarAsync()
+    {
+        if (_venda is null) return;
+        var itens = _quantidades.Where(x => x.Value > 0).Select(x => new PdvApiClient.ItemDevolucaoRequest(x.Key, x.Value, _destinos[x.Key])).ToArray();
+        if (itens.Length == 0 || string.IsNullOrWhiteSpace(_motivo)) { _erro = "Informe ao menos um item e o motivo da devolução."; return; }
+        _salvando = true; _erro = null;
+        try
+        {
+            _resultado = await Api.RegistrarDevolucaoAsync(_venda.VendaId, _motivo, itens, _confirmouEstorno);
+            _venda = null; _motivo = ""; _confirmouEstorno = false;
+        }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
+        finally { _salvando = false; }
+    }
+}
