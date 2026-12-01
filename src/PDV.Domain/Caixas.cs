@@ -9,6 +9,18 @@ public class Caixa : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
     public bool Ativo { get; set; } = true;
 }
 
+/// <summary>Políticas de recebimento e composição dos pagamentos para uma filial.</summary>
+public class ConfiguracaoPagamentoFilial : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
+{
+    public Guid EmpresaId { get; set; }
+    public Guid FilialId { get; set; }
+    public bool PermitePagamentoDividido { get; set; }
+    public bool ExigeRecebidoDinheiro { get; set; }
+    public bool ExigeRecebidoPix { get; set; }
+    public bool ExigeRecebidoCredito { get; set; }
+    public bool ExigeRecebidoDebito { get; set; }
+}
+
 /// <summary>Período de operação de um caixa. O fechamento será registrado em etapa posterior.</summary>
 public class OperacaoCaixa : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
 {

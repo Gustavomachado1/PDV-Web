@@ -1,8 +1,13 @@
 @page "/pdv"
 @attribute [Authorize]
 @using System.Globalization
+@using Microsoft.AspNetCore.Components.Routing
 @using PDV.Web.Autenticacao
 @inject PdvApiClient ApiPdv
+@inject IJSRuntime JS
+
+<NavigationLock ConfirmExternalNavigation="@HaVendaAtiva"
+    OnBeforeInternalNavigation="ProtegerNavegacaoInternaAsync" />
 
 <PageTitle>Frente de caixa | PDV Web</PageTitle>
 
@@ -250,6 +255,7 @@ else
     private readonly Dictionary<Guid, decimal> _quantidades = [];
     private readonly Dictionary<Guid, decimal> _quantidadesBusca = [];
     private PesquisaForm _form = new();
+    private bool HaVendaAtiva => _carrinho.VendaId is not null && _carrinho.Itens.Any(x => !x.Removido);
 
     protected override async Task OnInitializedAsync()
     {
@@ -276,6 +282,14 @@ else
         _pesquisou = false;
         _erro = null;
         return _caixaId is Guid caixaId ? CarregarDadosCaixaAsync(caixaId) : Task.CompletedTask;
+    }
+
+    private async Task ProtegerNavegacaoInternaAsync(LocationChangingContext contexto)
+    {
+        if (!HaVendaAtiva) return;
+        contexto.PreventNavigation();
+        await JS.InvokeVoidAsync("alert",
+            "Há uma venda em andamento. Suspenda a venda antes de sair desta tela para preservar o carrinho.");
     }
 
     private async Task CarregarDadosCaixaAsync(Guid caixaId)

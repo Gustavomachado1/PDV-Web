@@ -240,6 +240,16 @@ internal class CaixaConfig : IEntityTypeConfiguration<Caixa>
     }
 }
 
+internal class ConfiguracaoPagamentoFilialConfig : IEntityTypeConfiguration<ConfiguracaoPagamentoFilial>
+{
+    public void Configure(EntityTypeBuilder<ConfiguracaoPagamentoFilial> b)
+    {
+        b.HasAlternateKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasIndex(x => new { x.EmpresaId, x.FilialId }).IsUnique();
+        b.HasOne<Filial>().WithMany().HasForeignKey(x => x.FilialId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
 internal class OperacaoCaixaConfig : IEntityTypeConfiguration<OperacaoCaixa>
 {
     public void Configure(EntityTypeBuilder<OperacaoCaixa> b)

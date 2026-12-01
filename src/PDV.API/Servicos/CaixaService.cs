@@ -60,6 +60,47 @@ public sealed class CaixaService(
         }).ToArray();
     }
 
+    public async Task<ConfiguracaoPagamentoDto> ObterConfiguracaoPagamentoAsync(Guid filialId, CancellationToken ct)
+    {
+        await ExigirAcessoAsync(filialId, "caixa.consultar", ct);
+        var configuracao = await db.ConfiguracoesPagamentoFiliais.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.FilialId == filialId, ct);
+        return configuracao is null
+            ? new ConfiguracaoPagamentoDto(false, null, null, null, null, null)
+            : new ConfiguracaoPagamentoDto(true, configuracao.PermitePagamentoDividido,
+                configuracao.ExigeRecebidoDinheiro, configuracao.ExigeRecebidoPix,
+                configuracao.ExigeRecebidoCredito, configuracao.ExigeRecebidoDebito);
+    }
+
+    public async Task<ConfiguracaoPagamentoDto> AtualizarConfiguracaoPagamentoAsync(
+        Guid filialId, ConfigurarPagamentoRequest? request, CancellationToken ct)
+    {
+        await ExigirAcessoAsync(filialId, "caixa.configurar", ct);
+        if (request?.PermitePagamentoDividido is null || request.ExigeRecebidoDinheiro is null ||
+            request.ExigeRecebidoPix is null || request.ExigeRecebidoCredito is null ||
+            request.ExigeRecebidoDebito is null)
+            throw CaixaException.Validacao("Defina pagamento dividido e a exigência de valor recebido para cada forma.");
+
+        var configuracao = await db.ConfiguracoesPagamentoFiliais
+            .SingleOrDefaultAsync(x => x.FilialId == filialId, ct);
+        if (configuracao is null)
+        {
+            configuracao = new ConfiguracaoPagamentoFilial
+            {
+                EmpresaId = ExigirEmpresa(),
+                FilialId = filialId
+            };
+            db.ConfiguracoesPagamentoFiliais.Add(configuracao);
+        }
+        configuracao.PermitePagamentoDividido = request.PermitePagamentoDividido.Value;
+        configuracao.ExigeRecebidoDinheiro = request.ExigeRecebidoDinheiro.Value;
+        configuracao.ExigeRecebidoPix = request.ExigeRecebidoPix.Value;
+        configuracao.ExigeRecebidoCredito = request.ExigeRecebidoCredito.Value;
+        configuracao.ExigeRecebidoDebito = request.ExigeRecebidoDebito.Value;
+        await db.SaveChangesAsync(ct);
+        return await ObterConfiguracaoPagamentoAsync(filialId, ct);
+    }
+
     public async Task<CaixaResumoDto> CriarAsync(Guid filialId, CriarCaixaRequest? request, CancellationToken ct)
     {
         await ExigirAcessoAsync(filialId, "caixa.configurar", ct);
@@ -172,6 +213,19 @@ public sealed record CaixaResumoDto(
     Guid? OperadorId, string? OperadorNome, DateTime? AbertoEmUtc,
     bool PodeAbrir = false, bool PodeConfigurar = false);
 public sealed record CriarCaixaRequest(string? Codigo, string? Nome);
+public sealed record ConfigurarPagamentoRequest(
+    bool? PermitePagamentoDividido,
+    bool? ExigeRecebidoDinheiro,
+    bool? ExigeRecebidoPix,
+    bool? ExigeRecebidoCredito,
+    bool? ExigeRecebidoDebito);
+public sealed record ConfiguracaoPagamentoDto(
+    bool Configurado,
+    bool? PermitePagamentoDividido,
+    bool? ExigeRecebidoDinheiro,
+    bool? ExigeRecebidoPix,
+    bool? ExigeRecebidoCredito,
+    bool? ExigeRecebidoDebito);
 
 public sealed class CaixaException(int statusCode, string mensagem, string campo = "caixa") : Exception(mensagem)
 {

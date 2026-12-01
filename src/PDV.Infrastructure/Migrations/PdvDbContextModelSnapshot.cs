@@ -352,6 +352,54 @@ namespace PDV.Infrastructure.Migrations
                     b.ToTable("CondicoesComerciaisProdutos");
                 });
 
+            modelBuilder.Entity("PDV.Domain.ConfiguracaoPagamentoFilial", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("ExigeRecebidoCredito")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("ExigeRecebidoDebito")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("ExigeRecebidoDinheiro")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("ExigeRecebidoPix")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("FilialId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("PermitePagamentoDividido")
+                        .HasColumnType("bit");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("EmpresaId", "FilialId", "Id");
+
+                    b.HasIndex("FilialId");
+
+                    b.HasIndex("EmpresaId", "FilialId")
+                        .IsUnique();
+
+                    b.ToTable("ConfiguracoesPagamentoFiliais");
+                });
+
             modelBuilder.Entity("PDV.Domain.Departamento", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1499,6 +1547,15 @@ namespace PDV.Infrastructure.Migrations
                     b.Navigation("Filial");
 
                     b.Navigation("Produto");
+                });
+
+            modelBuilder.Entity("PDV.Domain.ConfiguracaoPagamentoFilial", b =>
+                {
+                    b.HasOne("PDV.Domain.Filial", null)
+                        .WithMany()
+                        .HasForeignKey("FilialId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("PDV.Domain.Filial", b =>

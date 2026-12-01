@@ -38,6 +38,68 @@ else
 
     @if (_filialId is Guid)
     {
+        <section class="card mb-4">
+            <div class="card-body">
+                <h2 class="h5">Políticas de pagamento</h2>
+                @if (_podeConfigurar)
+                {
+                    @if (!_configPagamento.Configurado)
+                    {
+                        <div class="alert alert-warning">Defina todas as opções para habilitar a finalização de vendas nesta filial.</div>
+                    }
+                    <EditForm Model="_pagamentoForm" OnValidSubmit="SalvarConfiguracaoPagamentoAsync">
+                        <DataAnnotationsValidator />
+                        <div class="mb-3" style="max-width: 24rem">
+                            <label class="form-label" for="pagamento-dividido">Permitir pagamento dividido entre formas</label>
+                            <InputSelect id="pagamento-dividido" class="form-select" @bind-Value="_pagamentoForm.PermitePagamentoDividido">
+                                <option value="">Selecione</option><option value="true">Sim</option><option value="false">Não</option>
+                            </InputSelect>
+                            <ValidationMessage For="() => _pagamentoForm.PermitePagamentoDividido" />
+                        </div>
+                        <div class="row g-3">
+                            <div class="col-md-3">
+                                <label class="form-label" for="pagamento-dinheiro">Exigir valor recebido em dinheiro</label>
+                                <InputSelect id="pagamento-dinheiro" class="form-select" @bind-Value="_pagamentoForm.ExigeRecebidoDinheiro">
+                                    <option value="">Selecione</option><option value="true">Sim</option><option value="false">Não</option>
+                                </InputSelect>
+                                <ValidationMessage For="() => _pagamentoForm.ExigeRecebidoDinheiro" />
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label" for="pagamento-pix">Exigir valor recebido em PIX</label>
+                                <InputSelect id="pagamento-pix" class="form-select" @bind-Value="_pagamentoForm.ExigeRecebidoPix">
+                                    <option value="">Selecione</option><option value="true">Sim</option><option value="false">Não</option>
+                                </InputSelect>
+                                <ValidationMessage For="() => _pagamentoForm.ExigeRecebidoPix" />
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label" for="pagamento-credito">Exigir valor recebido no crédito</label>
+                                <InputSelect id="pagamento-credito" class="form-select" @bind-Value="_pagamentoForm.ExigeRecebidoCredito">
+                                    <option value="">Selecione</option><option value="true">Sim</option><option value="false">Não</option>
+                                </InputSelect>
+                                <ValidationMessage For="() => _pagamentoForm.ExigeRecebidoCredito" />
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label" for="pagamento-debito">Exigir valor recebido no débito</label>
+                                <InputSelect id="pagamento-debito" class="form-select" @bind-Value="_pagamentoForm.ExigeRecebidoDebito">
+                                    <option value="">Selecione</option><option value="true">Sim</option><option value="false">Não</option>
+                                </InputSelect>
+                                <ValidationMessage For="() => _pagamentoForm.ExigeRecebidoDebito" />
+                            </div>
+                        </div>
+                        <button class="btn btn-primary mt-3" type="submit" disabled="@_salvando">Salvar políticas de pagamento</button>
+                    </EditForm>
+                }
+                else if (_configPagamento.Configurado)
+                {
+                    <p class="mb-0">Pagamento dividido: @(_configPagamento.PermitePagamentoDividido == true ? "Permitido" : "Não permitido"). Exigência do valor recebido configurada por forma de pagamento.</p>
+                }
+                else
+                {
+                    <p class="mb-0 text-muted">As políticas de pagamento desta filial ainda não foram configuradas.</p>
+                }
+            </div>
+        </section>
+
         @if (_podeConfigurar)
         {
             <section class="card mb-4">
@@ -110,6 +172,8 @@ else
     private string? _erro;
     private string? _sucesso;
     private CaixaForm _form = new();
+    private PagamentoForm _pagamentoForm = new();
+    private CaixaApiClient.ConfiguracaoPagamentoDto _configPagamento = new(false, null, null, null, null, null);
 
     protected override async Task OnInitializedAsync()
     {
@@ -141,7 +205,33 @@ else
         _podeAbrir = filial?.PodeAbrir ?? false;
         _podeConfigurar = filial?.PodeConfigurar ?? false;
         _caixas = _filialId is Guid id ? await ApiCaixas.ListarAsync(id) : [];
+        if (_filialId is Guid filialId)
+        {
+            _configPagamento = await ApiCaixas.ObterConfiguracaoPagamentoAsync(filialId);
+            _pagamentoForm = new PagamentoForm
+            {
+                PermitePagamentoDividido = _configPagamento.PermitePagamentoDividido,
+                ExigeRecebidoDinheiro = _configPagamento.ExigeRecebidoDinheiro,
+                ExigeRecebidoPix = _configPagamento.ExigeRecebidoPix,
+                ExigeRecebidoCredito = _configPagamento.ExigeRecebidoCredito,
+                ExigeRecebidoDebito = _configPagamento.ExigeRecebidoDebito
+            };
+        }
     }
+
+    private Task SalvarConfiguracaoPagamentoAsync()
+        => ExecutarAsync(async () =>
+        {
+            if (_filialId is not Guid filialId) return;
+            var request = new CaixaApiClient.ConfigurarPagamentoRequest(
+                _pagamentoForm.PermitePagamentoDividido,
+                _pagamentoForm.ExigeRecebidoDinheiro,
+                _pagamentoForm.ExigeRecebidoPix,
+                _pagamentoForm.ExigeRecebidoCredito,
+                _pagamentoForm.ExigeRecebidoDebito);
+            _configPagamento = await ApiCaixas.AtualizarConfiguracaoPagamentoAsync(filialId, request);
+            _sucesso = "Políticas de pagamento salvas para esta filial.";
+        });
 
     private async Task CriarAsync()
     {
@@ -183,5 +273,23 @@ else
         [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Informe o nome do caixa.")]
         [System.ComponentModel.DataAnnotations.StringLength(100)]
         public string Nome { get; set; } = "";
+    }
+
+    private sealed class PagamentoForm
+    {
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Selecione uma opção.")]
+        public bool? PermitePagamentoDividido { get; set; }
+
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Selecione uma opção.")]
+        public bool? ExigeRecebidoDinheiro { get; set; }
+
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Selecione uma opção.")]
+        public bool? ExigeRecebidoPix { get; set; }
+
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Selecione uma opção.")]
+        public bool? ExigeRecebidoCredito { get; set; }
+
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Selecione uma opção.")]
+        public bool? ExigeRecebidoDebito { get; set; }
     }
 }

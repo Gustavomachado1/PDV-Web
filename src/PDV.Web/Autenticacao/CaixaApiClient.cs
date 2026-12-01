@@ -15,6 +15,15 @@ public sealed class CaixaApiClient(
     public Task<IReadOnlyList<CaixaDto>> ListarAsync(Guid filialId, CancellationToken ct = default)
         => GetAsync<IReadOnlyList<CaixaDto>>($"api/caixas/{filialId}", ct);
 
+    public Task<ConfiguracaoPagamentoDto> ObterConfiguracaoPagamentoAsync(
+        Guid filialId, CancellationToken ct = default)
+        => GetAsync<ConfiguracaoPagamentoDto>($"api/caixas/{filialId}/pagamentos", ct);
+
+    public Task<ConfiguracaoPagamentoDto> AtualizarConfiguracaoPagamentoAsync(
+        Guid filialId, ConfigurarPagamentoRequest request, CancellationToken ct = default)
+        => SendAsync<ConfiguracaoPagamentoDto>(HttpMethod.Put,
+            $"api/caixas/{filialId}/pagamentos", request, ct);
+
     public Task<CaixaDto> CriarAsync(Guid filialId, CriarCaixaRequest request, CancellationToken ct = default)
         => SendAsync<CaixaDto>(HttpMethod.Post, $"api/caixas/{filialId}", request, ct);
 
@@ -68,4 +77,17 @@ public sealed class CaixaApiClient(
         Guid? OperadorId, string? OperadorNome, DateTime? AbertoEmUtc,
         bool PodeAbrir = false, bool PodeConfigurar = false);
     public sealed record CriarCaixaRequest(string Codigo, string Nome);
+    public sealed record ConfiguracaoPagamentoDto(
+        bool Configurado,
+        bool? PermitePagamentoDividido,
+        bool? ExigeRecebidoDinheiro,
+        bool? ExigeRecebidoPix,
+        bool? ExigeRecebidoCredito,
+        bool? ExigeRecebidoDebito);
+    public sealed record ConfigurarPagamentoRequest(
+        bool? PermitePagamentoDividido,
+        bool? ExigeRecebidoDinheiro,
+        bool? ExigeRecebidoPix,
+        bool? ExigeRecebidoCredito,
+        bool? ExigeRecebidoDebito);
 }

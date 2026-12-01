@@ -13,6 +13,14 @@ public static class CaixaEndpoints
         grupo.MapGet("/{filialId:guid}", async (
             Guid filialId, CaixaService caixas, CancellationToken ct) =>
             await ExecutarAsync(async () => Results.Ok(await caixas.ListarAsync(filialId, ct))));
+        grupo.MapGet("/{filialId:guid}/pagamentos", async (
+            Guid filialId, CaixaService caixas, CancellationToken ct) =>
+            await ExecutarAsync(async () =>
+                Results.Ok(await caixas.ObterConfiguracaoPagamentoAsync(filialId, ct))));
+        grupo.MapPut("/{filialId:guid}/pagamentos", async (
+            Guid filialId, ConfigurarPagamentoRequest request, CaixaService caixas, CancellationToken ct) =>
+            await ExecutarAsync(async () =>
+                Results.Ok(await caixas.AtualizarConfiguracaoPagamentoAsync(filialId, request, ct))));
         grupo.MapPost("/{filialId:guid}", async (
             Guid filialId, CriarCaixaRequest? request, CaixaService caixas, CancellationToken ct) =>
             await ExecutarAsync(async () => Results.Created(
