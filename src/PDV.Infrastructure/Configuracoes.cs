@@ -324,6 +324,20 @@ internal class ItemVendaConfig : IEntityTypeConfiguration<ItemVenda>
     }
 }
 
+internal class PagamentoVendaConfig : IEntityTypeConfiguration<PagamentoVenda>
+{
+    public void Configure(EntityTypeBuilder<PagamentoVenda> b)
+    {
+        b.Property(x => x.Forma).IsRequired();
+        b.Property(x => x.Valor).HasPrecision(18, 2);
+        b.Property(x => x.ValorRecebido).HasPrecision(18, 2);
+        b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.VendaId });
+        b.HasOne<Venda>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.VendaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+    }
+}
+
 internal class MovimentoEstoqueConfig : IEntityTypeConfiguration<MovimentoEstoque>
 {
     public void Configure(EntityTypeBuilder<MovimentoEstoque> b)

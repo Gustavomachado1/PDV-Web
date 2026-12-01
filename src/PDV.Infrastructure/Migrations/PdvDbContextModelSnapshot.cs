@@ -909,6 +909,48 @@ namespace PDV.Infrastructure.Migrations
                     b.ToTable("OperacoesCaixa");
                 });
 
+            modelBuilder.Entity("PDV.Domain.PagamentoVenda", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("FilialId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Forma")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<decimal>("Valor")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("ValorRecebido")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("VendaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmpresaId", "FilialId", "VendaId");
+
+                    b.ToTable("PagamentosVenda");
+                });
+
             modelBuilder.Entity("PDV.Domain.Perfil", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1710,6 +1752,16 @@ namespace PDV.Infrastructure.Migrations
                     b.HasOne("PDV.Domain.Caixa", null)
                         .WithMany()
                         .HasForeignKey("EmpresaId", "FilialId", "CaixaId")
+                        .HasPrincipalKey("EmpresaId", "FilialId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PDV.Domain.PagamentoVenda", b =>
+                {
+                    b.HasOne("PDV.Domain.Venda", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "FilialId", "VendaId")
                         .HasPrincipalKey("EmpresaId", "FilialId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();

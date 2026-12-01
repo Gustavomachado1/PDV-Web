@@ -1,6 +1,6 @@
 namespace PDV.Domain;
 
-public enum TipoMovimentoEstoque { EntradaManual = 1, SaidaManual = 2, AjusteInventario = 3 }
+public enum TipoMovimentoEstoque { EntradaManual = 1, SaidaManual = 2, AjusteInventario = 3, SaidaVenda = 4 }
 public enum SituacaoMovimentoEstoque { AguardandoAutorizacao = 1, Concluido = 2, Negado = 3 }
 public enum TipoInventarioEstoque { Completo = 1, Parcial = 2 }
 

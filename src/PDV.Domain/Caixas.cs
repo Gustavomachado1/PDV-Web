@@ -70,3 +70,16 @@ public class ItemVenda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
     public Guid? AutorizacaoOperacaoId { get; set; }
     public string? JustificativaRemocao { get; set; }
 }
+
+public enum FormaPagamento { Dinheiro = 1, Pix = 2, Credito = 3, Debito = 4 }
+
+/// <summary>Pagamento registrado para uma venda finalizada.</summary>
+public class PagamentoVenda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
+{
+    public Guid EmpresaId { get; set; }
+    public Guid FilialId { get; set; }
+    public Guid VendaId { get; set; }
+    public FormaPagamento Forma { get; set; }
+    public decimal Valor { get; set; }
+    public decimal? ValorRecebido { get; set; }
+}

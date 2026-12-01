@@ -324,6 +324,93 @@ public sealed class PdvService(
         await db.SaveChangesAsync(ct);
     }
 
+    public async Task<FinalizarVendaPdvDto> FinalizarVendaAsync(
+        Guid caixaId, FinalizarVendaPdvRequest? request, CancellationToken ct)
+    {
+        var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        if (request?.Pagamentos is null || request.Pagamentos.Count is < 1 or > 4 ||
+            request.Pagamentos.Any(x => x.Valor <= 0 || x.Valor > 999999999999m ||
+                (x.ValorRecebido is decimal recebido &&
+                    (recebido < x.Valor || (x.Forma != FormaPagamento.Dinheiro && recebido != x.Valor)))))
+            throw PdvException.Validacao("Informe de um a quatro pagamentos válidos.", "pagamentos");
+        if (request.Pagamentos.Select(x => x.Forma).Distinct().Count() != request.Pagamentos.Count ||
+            request.Pagamentos.Any(x => !Enum.IsDefined(x.Forma)))
+            throw PdvException.Validacao("Cada forma de pagamento pode ser informada uma única vez.", "pagamentos");
+
+        await using var transacao = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var venda = await db.Vendas.Where(x => x.OperacaoCaixaId == operacao.Id &&
+                x.OperadorId == usuarioId && x.Status == StatusVenda.EmAndamento)
+            .SingleOrDefaultAsync(ct)
+            ?? throw PdvException.Conflito("Não há venda em andamento para finalizar.");
+        var itens = await db.ItensVenda.Where(x => x.VendaId == venda.Id && !x.Removido).ToListAsync(ct);
+        if (itens.Count == 0) throw PdvException.Conflito("Adicione ao menos um item à venda.");
+        foreach (var grupo in itens.GroupBy(x => x.ProdutoId))
+        {
+            var atual = await db.Produtos.AsNoTracking().Where(x => x.Id == grupo.Key)
+                .Select(x => new { x.Status, x.UsoInterno }).SingleOrDefaultAsync(ct);
+            var precoAtual = await db.CondicoesComerciaisProdutos.AsNoTracking()
+                .Where(x => x.FilialId == operacao.FilialId && x.ProdutoId == grupo.Key)
+                .Select(x => x.PrecoVenda).SingleOrDefaultAsync(ct);
+            if (atual is null || atual.Status != StatusProduto.Ativo || atual.UsoInterno ||
+                precoAtual is null || grupo.Any(i => i.PrecoUnitario != precoAtual))
+                throw PdvException.Conflito("Produto ou preço mudou desde a inclusão. Atualize o carrinho.");
+        }
+        var total = itens.Sum(x => x.Subtotal);
+        if (request.Pagamentos.Sum(x => x.Valor) != total)
+            throw PdvException.Validacao("A soma dos pagamentos deve corresponder ao total da venda.", "pagamentos");
+        var config = await db.ConfiguracoesPagamentoFiliais.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.FilialId == operacao.FilialId, ct);
+        if (request.Pagamentos.Count > 1 && config?.PermitePagamentoDividido != true)
+            throw PdvException.Conflito("O pagamento dividido não está habilitado nesta filial.");
+        foreach (var pagamento in request.Pagamentos)
+        {
+            var exige = pagamento.Forma switch
+            {
+                FormaPagamento.Dinheiro => config?.ExigeRecebidoDinheiro == true,
+                FormaPagamento.Pix => config?.ExigeRecebidoPix == true,
+                FormaPagamento.Credito => config?.ExigeRecebidoCredito == true,
+                FormaPagamento.Debito => config?.ExigeRecebidoDebito == true,
+                _ => false
+            };
+            if (exige && pagamento.ValorRecebido is null)
+                throw PdvException.Validacao("Informe o valor recebido exigido pela configuração da filial.", "pagamentos");
+        }
+        var agrupados = itens.GroupBy(x => x.ProdutoId).Select(g => new { ProdutoId = g.Key, Quantidade = g.Sum(i => i.Quantidade) }).ToList();
+        var saldos = await db.SaldosEstoque.Where(x => x.FilialId == operacao.FilialId && agrupados.Select(g => g.ProdutoId).Contains(x.ProdutoId)).ToDictionaryAsync(x => x.ProdutoId, ct);
+        var permiteNegativo = await EstoqueNegativoHabilitadoAsync(operacao.FilialId, ct);
+        foreach (var grupo in agrupados)
+        {
+            if (!saldos.TryGetValue(grupo.ProdutoId, out var saldo) || !saldo.Disponivel)
+                throw PdvException.Conflito("Um produto não possui estoque disponível configurado nesta filial.");
+            if (saldo.Quantidade < grupo.Quantidade && (!permiteNegativo ||
+                !await autorizacao.TemPermissaoAsync(usuarioId, "estoque.negativo.permitir", ct)))
+                throw PdvException.Conflito("O estoque mudou e não cobre os itens desta venda.");
+        }
+        foreach (var pagamento in request.Pagamentos)
+            db.PagamentosVenda.Add(new PagamentoVenda { EmpresaId = venda.EmpresaId, FilialId = venda.FilialId,
+                VendaId = venda.Id, Forma = pagamento.Forma, Valor = pagamento.Valor, ValorRecebido = pagamento.ValorRecebido });
+        foreach (var grupo in agrupados)
+        {
+            var saldo = saldos[grupo.ProdutoId];
+            var anterior = saldo.Quantidade;
+            saldo.Quantidade -= grupo.Quantidade;
+            db.MovimentosEstoque.Add(new MovimentoEstoque { EmpresaId = venda.EmpresaId, FilialId = venda.FilialId,
+                ProdutoId = grupo.ProdutoId, SolicitanteId = usuarioId, Tipo = TipoMovimentoEstoque.SaidaVenda,
+                Situacao = SituacaoMovimentoEstoque.Concluido, Quantidade = grupo.Quantidade,
+                SaldoAnterior = anterior, SaldoResultante = saldo.Quantidade, Justificativa = $"Venda {venda.Id}",
+                SolicitadoEmUtc = DateTime.UtcNow, ConcluidoEmUtc = DateTime.UtcNow });
+        }
+        venda.Status = StatusVenda.Finalizada;
+        await db.SaveChangesAsync(ct);
+        await transacao.CommitAsync(ct);
+        var troco = request.Pagamentos.Where(x => x.Forma == FormaPagamento.Dinheiro)
+            .Sum(x => (x.ValorRecebido ?? x.Valor) - x.Valor);
+        return new FinalizarVendaPdvDto(venda.Id, DateTime.UtcNow, total, troco,
+            itens.Select(x => new ItemComprovantePdvDto(x.DescricaoProduto, x.UnidadeMedida,
+                x.Quantidade, x.PrecoUnitario, x.Subtotal)).ToArray(),
+            request.Pagamentos.Select(x => new PagamentoComprovantePdvDto(x.Forma, x.Valor, x.ValorRecebido)).ToArray());
+    }
+
     public async Task<IReadOnlyList<VendaSuspensaPdvDto>> ListarVendasSuspensasAsync(
         Guid caixaId, CancellationToken ct)
     {
@@ -494,6 +581,13 @@ public sealed record RemoverItemPdvRequest(
 public sealed record VendaSuspensaPdvDto(
     Guid VendaId, DateTime IniciadaEmUtc, DateTime? SuspensaEmUtc, int QuantidadeItens, decimal Total);
 public sealed record RetomarVendaPdvRequest(string? Login, string? Senha);
+public sealed record PagamentoPdvRequest(FormaPagamento Forma, decimal Valor, decimal? ValorRecebido);
+public sealed record FinalizarVendaPdvRequest(IReadOnlyList<PagamentoPdvRequest> Pagamentos);
+public sealed record ItemComprovantePdvDto(string Descricao, string UnidadeMedida,
+    decimal Quantidade, decimal PrecoUnitario, decimal Subtotal);
+public sealed record PagamentoComprovantePdvDto(FormaPagamento Forma, decimal Valor, decimal? ValorRecebido);
+public sealed record FinalizarVendaPdvDto(Guid VendaId, DateTime FinalizadaEmUtc, decimal Total, decimal Troco,
+    IReadOnlyList<ItemComprovantePdvDto> Itens, IReadOnlyList<PagamentoComprovantePdvDto> Pagamentos);
 
 public sealed class PdvException(int statusCode, string mensagem, string campo = "pdv") : Exception(mensagem)
 {

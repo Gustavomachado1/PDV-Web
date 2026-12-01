@@ -40,6 +40,11 @@ public sealed class PdvApiClient(
     public Task SuspenderVendaAsync(Guid caixaId, CancellationToken ct = default)
         => SendAsync<bool>(HttpMethod.Post, $"api/pdv/caixas/{caixaId}/carrinho/suspender", new { }, ct);
 
+    public Task<FinalizacaoDto> FinalizarVendaAsync(Guid caixaId, IReadOnlyList<PagamentoRequest> pagamentos,
+        CancellationToken ct = default)
+        => SendAsync<FinalizacaoDto>(HttpMethod.Post, $"api/pdv/caixas/{caixaId}/carrinho/finalizar",
+            new FinalizarVendaRequest(pagamentos), ct);
+
     public Task<IReadOnlyList<VendaSuspensaDto>> ListarVendasSuspensasAsync(
         Guid caixaId, CancellationToken ct = default)
         => GetAsync<IReadOnlyList<VendaSuspensaDto>>($"api/pdv/caixas/{caixaId}/vendas-suspensas", ct);
@@ -99,4 +104,11 @@ public sealed class PdvApiClient(
     public sealed record VendaSuspensaDto(
         Guid VendaId, DateTime IniciadaEmUtc, DateTime? SuspensaEmUtc, int QuantidadeItens, decimal Total);
     public sealed record RetomarVendaRequest(string? Login, string? Senha);
+    public sealed record PagamentoRequest(int Forma, decimal Valor, decimal? ValorRecebido);
+    public sealed record FinalizarVendaRequest(IReadOnlyList<PagamentoRequest> Pagamentos);
+    public sealed record FinalizacaoDto(Guid VendaId, DateTime FinalizadaEmUtc, decimal Total, decimal Troco,
+        IReadOnlyList<ItemComprovanteDto> Itens, IReadOnlyList<PagamentoComprovanteDto> Pagamentos);
+    public sealed record ItemComprovanteDto(string Descricao, string UnidadeMedida,
+        decimal Quantidade, decimal PrecoUnitario, decimal Subtotal);
+    public sealed record PagamentoComprovanteDto(int Forma, decimal Valor, decimal? ValorRecebido);
 }
