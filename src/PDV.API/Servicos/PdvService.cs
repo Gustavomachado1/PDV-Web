@@ -1,0 +1,508 @@
+using Microsoft.EntityFrameworkCore;
+using System.Data;
+using PDV.API.Servicos;
+using PDV.Application;
+using PDV.Domain;
+using PDV.Infrastructure;
+
+namespace PDV.API.Servicos;
+
+public sealed class PdvService(
+    PdvDbContext db,
+    IUsuarioAtual usuarioAtual,
+    AutorizacaoPermissaoService autorizacao,
+    AutenticacaoService autenticacao)
+{
+    public async Task<IReadOnlyList<OperacaoAbertaPdvDto>> ListarMinhasOperacoesAbertasAsync(CancellationToken ct)
+    {
+        var usuarioId = await ExigirPermissaoAsync("caixa.consultar", ct);
+        return await (from operacao in db.OperacoesCaixa.AsNoTracking()
+                      join caixa in db.Caixas.AsNoTracking() on operacao.CaixaId equals caixa.Id
+                      join filial in db.Filiais.AsNoTracking() on operacao.FilialId equals filial.Id
+                      where operacao.UsuarioAberturaId == usuarioId &&
+                            operacao.EncerradoEmUtc == null && caixa.Ativo && filial.Ativa
+                      orderby filial.Nome, caixa.Codigo
+                      select new OperacaoAbertaPdvDto(
+                          operacao.Id, caixa.Id, caixa.Codigo, caixa.Nome,
+                          filial.Id, filial.Codigo, filial.Nome, operacao.AbertoEmUtc))
+            .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<ProdutoConsultaPdvDto>> BuscarProdutosAsync(
+        Guid caixaId, string? busca, CancellationToken ct)
+    {
+        var usuarioId = await ExigirPermissaoAsync("caixa.consultar", ct);
+        var termo = busca?.Trim();
+        if (string.IsNullOrWhiteSpace(termo))
+            throw PdvException.Validacao("Informe uma descrição ou código de barras para pesquisar.", "busca");
+        if (termo.Length > 100)
+            throw PdvException.Validacao("A pesquisa deve ter até 100 caracteres.", "busca");
+
+        var operacao = await db.OperacoesCaixa.AsNoTracking()
+            .Where(x => x.CaixaId == caixaId && x.UsuarioAberturaId == usuarioId && x.EncerradoEmUtc == null)
+            .Select(x => new { x.FilialId })
+            .SingleOrDefaultAsync(ct)
+            ?? throw PdvException.Conflito("Abra um caixa vinculado ao seu usuário antes de pesquisar produtos.");
+
+        if (!await db.UsuariosFiliais.AnyAsync(
+                x => x.UsuarioId == usuarioId && x.FilialId == operacao.FilialId, ct))
+            throw PdvException.NaoEncontrado("O caixa não está disponível para este usuário.");
+
+        var produtos = await db.Produtos.AsNoTracking()
+            .Where(x => x.Status == StatusProduto.Ativo &&
+                !x.UsoInterno &&
+                (x.Descricao.Contains(termo) ||
+                 x.CodigosBarras.Any(c => c.Ativo && c.Codigo.Contains(termo))))
+            .OrderBy(x => x.Descricao)
+            .Take(50)
+            .Select(x => new { x.Id, x.Descricao, x.UnidadeMedida, x.Pesavel, x.PrecisaoQuantidade, x.Cortesia })
+            .ToListAsync(ct);
+        var ids = produtos.Select(x => x.Id).ToArray();
+        var precos = await db.CondicoesComerciaisProdutos.AsNoTracking()
+            .Where(x => x.FilialId == operacao.FilialId && ids.Contains(x.ProdutoId))
+            .ToDictionaryAsync(x => x.ProdutoId, ct);
+        var saldos = await db.SaldosEstoque.AsNoTracking()
+            .Where(x => x.FilialId == operacao.FilialId && ids.Contains(x.ProdutoId))
+            .ToDictionaryAsync(x => x.ProdutoId, ct);
+
+        return produtos.Select(produto =>
+        {
+            precos.TryGetValue(produto.Id, out var condicao);
+            saldos.TryGetValue(produto.Id, out var saldo);
+            return new ProdutoConsultaPdvDto(
+                produto.Id,
+                produto.Descricao,
+                produto.UnidadeMedida,
+                produto.Pesavel,
+                produto.PrecisaoQuantidade,
+                produto.Cortesia,
+                condicao?.PrecoVenda,
+                saldo is not null,
+                saldo?.Quantidade ?? 0,
+                saldo?.Disponivel ?? false);
+        }).ToArray();
+    }
+
+    public async Task<CarrinhoPdvDto> ObterCarrinhoAsync(Guid caixaId, CancellationToken ct)
+    {
+        var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        var venda = await db.Vendas.AsNoTracking()
+            .Where(x => x.OperacaoCaixaId == operacao.Id && x.Status == StatusVenda.EmAndamento)
+            .Select(x => new { x.Id, x.IniciadaEmUtc })
+            .SingleOrDefaultAsync(ct);
+        if (venda is null) return new CarrinhoPdvDto(null, [], 0m);
+        var itens = await db.ItensVenda.AsNoTracking().Where(x => x.VendaId == venda.Id)
+            .OrderBy(x => x.CriadoEmUtc)
+            .Select(x => new ItemCarrinhoPdvDto(x.Id, x.ProdutoId, x.DescricaoProduto,
+                x.UnidadeMedida, x.Quantidade, x.PrecoUnitario, x.Subtotal, x.Removido,
+                x.Pesavel, x.PrecisaoQuantidade, x.Cortesia))
+            .ToListAsync(ct);
+        return new CarrinhoPdvDto(venda.Id, itens, itens.Where(x => !x.Removido).Sum(x => x.Subtotal));
+    }
+
+    public async Task<CarrinhoPdvDto> AdicionarItemAsync(
+        Guid caixaId, AdicionarItemPdvRequest? request, CancellationToken ct)
+    {
+        if (request is null || request.ProdutoId == Guid.Empty ||
+            request.Quantidade <= 0 || request.Quantidade > 999999999999m)
+            throw PdvException.Validacao("Informe um produto e uma quantidade positiva válida.", "quantidade");
+
+        var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        var produto = await db.Produtos.AsNoTracking()
+            .Where(x => x.Id == request.ProdutoId && x.Status == StatusProduto.Ativo && !x.UsoInterno)
+            .Select(x => new { x.Id, x.Descricao, x.UnidadeMedida, x.Pesavel, x.PrecisaoQuantidade, x.Cortesia })
+            .SingleOrDefaultAsync(ct)
+            ?? throw PdvException.NaoEncontrado("O produto não está disponível para venda.");
+        ValidarQuantidade(request.Quantidade, produto.Pesavel, produto.PrecisaoQuantidade);
+        var preco = await db.CondicoesComerciaisProdutos.AsNoTracking()
+            .Where(x => x.FilialId == operacao.FilialId && x.ProdutoId == produto.Id)
+            .Select(x => x.PrecoVenda)
+            .SingleOrDefaultAsync(ct);
+        if (preco is null || preco < 0 || (preco == 0 && !produto.Cortesia))
+            throw PdvException.Conflito("O produto precisa ter preço de venda maior que zero nesta filial.");
+
+        var saldo = await db.SaldosEstoque.AsNoTracking()
+            .Where(x => x.FilialId == operacao.FilialId && x.ProdutoId == produto.Id)
+            .Select(x => new { x.Quantidade, x.Disponivel })
+            .SingleOrDefaultAsync(ct);
+        if (saldo is null || !saldo.Disponivel)
+            throw PdvException.Conflito("O produto não possui estoque disponível configurado nesta filial.");
+        if (saldo.Quantidade < request.Quantidade)
+        {
+            var permiteNegativo = await db.Filiais.AsNoTracking()
+                .Where(x => x.Id == operacao.FilialId)
+                .Select(x => new { x.EmpresaId, x.PermiteEstoqueNegativo })
+                .SingleAsync(ct);
+            var permitido = permiteNegativo.PermiteEstoqueNegativo ?? await db.Empresas.AsNoTracking()
+                .Where(x => x.Id == permiteNegativo.EmpresaId)
+                .Select(x => x.PermiteEstoqueNegativo).SingleAsync(ct);
+            if (!permitido || !await autorizacao.TemPermissaoAsync(usuarioId, "estoque.negativo.permitir", ct))
+                throw PdvException.Conflito("A quantidade excede o estoque disponível ou não há permissão para estoque negativo.");
+        }
+
+        await using var transacao = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var venda = await db.Vendas
+            .Where(x => x.OperacaoCaixaId == operacao.Id && x.Status == StatusVenda.EmAndamento)
+            .SingleOrDefaultAsync(ct);
+        if (venda is null)
+        {
+            venda = new Venda
+            {
+                EmpresaId = usuarioAtual.EmpresaId!.Value,
+                FilialId = operacao.FilialId,
+                OperacaoCaixaId = operacao.Id,
+                OperadorId = usuarioId,
+                Status = StatusVenda.EmAndamento,
+                IniciadaEmUtc = DateTime.UtcNow
+            };
+            db.Vendas.Add(venda);
+        }
+        var quantidadeNoCarrinho = await db.ItensVenda.AsNoTracking()
+            .Where(x => x.VendaId == venda.Id && x.ProdutoId == produto.Id && !x.Removido)
+            .SumAsync(x => (decimal?)x.Quantidade, ct) ?? 0m;
+        var saldoAtual = await db.SaldosEstoque.AsNoTracking()
+            .Where(x => x.FilialId == operacao.FilialId && x.ProdutoId == produto.Id)
+            .Select(x => new { x.Quantidade, x.Disponivel })
+            .SingleOrDefaultAsync(ct);
+        if (saldoAtual is null || !saldoAtual.Disponivel)
+            throw PdvException.Conflito("O produto não possui estoque disponível configurado nesta filial.");
+        if (saldoAtual.Quantidade < quantidadeNoCarrinho + request.Quantidade)
+        {
+            var permiteNegativo = await EstoqueNegativoHabilitadoAsync(operacao.FilialId, ct);
+            if (!permiteNegativo || !await autorizacao.TemPermissaoAsync(
+                    usuarioId, "estoque.negativo.permitir", ct))
+                throw PdvException.Conflito("A quantidade total deste produto excede o estoque disponível.");
+        }
+        db.ItensVenda.Add(new ItemVenda
+        {
+            EmpresaId = venda.EmpresaId,
+            FilialId = operacao.FilialId,
+            VendaId = venda.Id,
+            ProdutoId = produto.Id,
+            DescricaoProduto = produto.Descricao,
+            UnidadeMedida = produto.UnidadeMedida,
+            Pesavel = produto.Pesavel,
+            PrecisaoQuantidade = produto.PrecisaoQuantidade,
+            Cortesia = produto.Cortesia,
+            Quantidade = request.Quantidade,
+            PrecoUnitario = preco.Value,
+            Subtotal = decimal.Round(request.Quantidade * preco.Value, 2, MidpointRounding.AwayFromZero)
+        });
+        await db.SaveChangesAsync(ct);
+        await transacao.CommitAsync(ct);
+        return await ObterCarrinhoAsync(caixaId, ct);
+    }
+
+    public async Task<CarrinhoPdvDto> AtualizarQuantidadeAsync(
+        Guid caixaId, Guid itemId, AtualizarQuantidadePdvRequest? request, CancellationToken ct)
+    {
+        if (request is null || request.Quantidade <= 0 || request.Quantidade > 999999999999m)
+            throw PdvException.Validacao("Informe uma quantidade positiva válida.", "quantidade");
+
+        var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        await using var transacao = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var item = await db.ItensVenda
+            .Where(x => x.Id == itemId && !x.Removido && x.FilialId == operacao.FilialId &&
+                db.Vendas.Any(v => v.Id == x.VendaId && v.OperacaoCaixaId == operacao.Id &&
+                    v.Status == StatusVenda.EmAndamento && v.OperadorId == usuarioId))
+            .SingleOrDefaultAsync(ct)
+            ?? throw PdvException.NaoEncontrado("O item não pertence ao carrinho deste caixa.");
+
+        var quantidadeOutrosItens = await db.ItensVenda.AsNoTracking()
+            .Where(x => x.VendaId == item.VendaId && x.ProdutoId == item.ProdutoId && x.Id != item.Id)
+            .SumAsync(x => (decimal?)x.Quantidade, ct) ?? 0m;
+        ValidarQuantidade(request.Quantidade, item.Pesavel, item.PrecisaoQuantidade);
+        var quantidadeTotal = quantidadeOutrosItens + request.Quantidade;
+        var saldo = await db.SaldosEstoque.AsNoTracking()
+            .Where(x => x.FilialId == operacao.FilialId && x.ProdutoId == item.ProdutoId)
+            .Select(x => new { x.Quantidade, x.Disponivel })
+            .SingleOrDefaultAsync(ct);
+        if (saldo is null || !saldo.Disponivel)
+            throw PdvException.Conflito("O produto não possui estoque disponível configurado nesta filial.");
+        if (saldo.Quantidade < quantidadeTotal)
+        {
+            var config = await db.Filiais.AsNoTracking().Where(x => x.Id == operacao.FilialId)
+                .Select(x => new { x.EmpresaId, x.PermiteEstoqueNegativo }).SingleAsync(ct);
+            var permiteNegativo = config.PermiteEstoqueNegativo ?? await db.Empresas.AsNoTracking()
+                .Where(x => x.Id == config.EmpresaId).Select(x => x.PermiteEstoqueNegativo).SingleAsync(ct);
+            if (!permiteNegativo || !await autorizacao.TemPermissaoAsync(
+                    usuarioId, "estoque.negativo.permitir", ct))
+                throw PdvException.Conflito("A quantidade excede o estoque disponível ou não há permissão para estoque negativo.");
+        }
+
+        item.Quantidade = request.Quantidade;
+        item.Subtotal = decimal.Round(item.PrecoUnitario * request.Quantidade, 2, MidpointRounding.AwayFromZero);
+        await db.SaveChangesAsync(ct);
+        await transacao.CommitAsync(ct);
+        return await ObterCarrinhoAsync(caixaId, ct);
+    }
+
+    public async Task<CarrinhoPdvDto> RemoverItemAsync(
+        Guid caixaId, Guid itemId, RemoverItemPdvRequest? request, CancellationToken ct)
+    {
+        if (request is null || !request.Confirmado || request.Login?.Length > 100 ||
+            request.Senha?.Length > 1024 || request.Justificativa?.Length > 500 ||
+            (string.IsNullOrWhiteSpace(request.Login) != string.IsNullOrEmpty(request.Senha)))
+            throw PdvException.Validacao("Confirme a remoção e informe credenciais completas do autorizador, se necessário.");
+
+        var (operadorId, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        var item = await db.ItensVenda
+            .Where(x => x.Id == itemId && !x.Removido && x.FilialId == operacao.FilialId &&
+                db.Vendas.Any(v => v.Id == x.VendaId && v.OperacaoCaixaId == operacao.Id &&
+                    v.Status == StatusVenda.EmAndamento && v.OperadorId == operadorId))
+            .SingleOrDefaultAsync(ct)
+            ?? throw PdvException.NaoEncontrado("O item ativo não pertence ao carrinho deste caixa.");
+
+        const string permissao = "venda.item.remover";
+        Usuario? aprovador = null;
+        if (!await autorizacao.TemPermissaoAsync(operadorId, permissao, ct))
+        {
+            if (string.IsNullOrWhiteSpace(request.Login) || string.IsNullOrEmpty(request.Senha))
+                throw PdvException.Proibido("Informe as credenciais de outro usuário com permissão para remover itens.");
+            var empresaId = usuarioAtual.EmpresaId
+                ?? throw PdvException.NaoAutenticado("A empresa da sessão não está disponível.");
+            aprovador = await autenticacao.ReautenticarParaAutorizacaoAsync(
+                empresaId, request.Login, request.Senha, ct);
+            if (aprovador is null)
+                throw PdvException.NaoAutorizado("As credenciais do autorizador são inválidas.");
+            if (aprovador.Id == operadorId)
+                throw PdvException.Proibido("Quem solicitou a remoção não pode autorizá-la.");
+            if (!await db.UsuariosFiliais.AnyAsync(
+                    x => x.UsuarioId == aprovador.Id && x.FilialId == operacao.FilialId, ct))
+                throw PdvException.Proibido("O autorizador não tem acesso a esta filial.");
+            if (!await autorizacao.TemPermissaoAsync(aprovador.Id, permissao, ct))
+                throw PdvException.Proibido("O autorizador não possui a permissão específica para remover itens.");
+        }
+
+        await using var transacao = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var agora = DateTime.UtcNow;
+        item.Removido = true;
+        item.RemovidoEmUtc = agora;
+        item.RemovidoPorId = operadorId;
+        item.AutorizadorId = aprovador?.Id;
+        item.JustificativaRemocao = string.IsNullOrWhiteSpace(request.Justificativa)
+            ? null : request.Justificativa.Trim();
+        if (aprovador is not null)
+        {
+            var autorizacaoRemocao = new AutorizacaoOperacao
+            {
+                EmpresaId = usuarioAtual.EmpresaId!.Value,
+                FilialId = operacao.FilialId,
+                SolicitanteId = operadorId,
+                AutorizadorId = aprovador.Id,
+                Operacao = permissao,
+                Referencia = item.Id.ToString(),
+                Justificativa = item.JustificativaRemocao,
+                Resultado = ResultadoAutorizacao.Aprovada,
+                SolicitadaEmUtc = agora,
+                DecididaEmUtc = agora
+            };
+            db.Autorizacoes.Add(autorizacaoRemocao);
+            item.AutorizacaoOperacaoId = autorizacaoRemocao.Id;
+        }
+
+        await db.SaveChangesAsync(ct);
+        await transacao.CommitAsync(ct);
+        return await ObterCarrinhoAsync(caixaId, ct);
+    }
+
+    public async Task SuspenderVendaAsync(Guid caixaId, CancellationToken ct)
+    {
+        var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        if (!await autorizacao.TemPermissaoAsync(usuarioId, "venda.suspender", ct))
+            throw PdvException.Proibido("Seu usuário não tem permissão para suspender vendas.");
+        var venda = await db.Vendas
+            .Where(x => x.OperacaoCaixaId == operacao.Id && x.OperadorId == usuarioId &&
+                x.Status == StatusVenda.EmAndamento)
+            .SingleOrDefaultAsync(ct)
+            ?? throw PdvException.Conflito("Não há venda em andamento para suspender.");
+        if (!await db.ItensVenda.AnyAsync(x => x.VendaId == venda.Id && !x.Removido, ct))
+            throw PdvException.Conflito("Adicione ao menos um item antes de suspender a venda.");
+
+        venda.Status = StatusVenda.Suspensa;
+        venda.SuspensaEmUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<VendaSuspensaPdvDto>> ListarVendasSuspensasAsync(
+        Guid caixaId, CancellationToken ct)
+    {
+        var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        if (!await autorizacao.TemPermissaoAsync(usuarioId, "venda.suspensa.consultar", ct))
+            throw PdvException.Proibido("Seu usuário não tem permissão para consultar vendas suspensas.");
+        var vendas = await db.Vendas.AsNoTracking()
+            .Where(x => x.OperacaoCaixaId == operacao.Id && x.OperadorId == usuarioId &&
+                x.Status == StatusVenda.Suspensa)
+            .OrderBy(x => x.SuspensaEmUtc)
+            .Select(x => new { x.Id, x.IniciadaEmUtc, x.SuspensaEmUtc })
+            .ToListAsync(ct);
+        if (vendas.Count == 0) return [];
+        var ids = vendas.Select(x => x.Id).ToArray();
+        var itens = await db.ItensVenda.AsNoTracking().Where(x => ids.Contains(x.VendaId))
+            .GroupBy(x => x.VendaId)
+            .Select(g => new
+            {
+                VendaId = g.Key,
+                Itens = g.Count(x => !x.Removido),
+                Total = g.Where(x => !x.Removido).Sum(x => x.Subtotal)
+            }).ToDictionaryAsync(x => x.VendaId, ct);
+        return vendas.Select(v => new VendaSuspensaPdvDto(v.Id, v.IniciadaEmUtc,
+            v.SuspensaEmUtc, itens[v.Id].Itens, itens[v.Id].Total)).ToArray();
+    }
+
+    public async Task<CarrinhoPdvDto> RetomarVendaAsync(
+        Guid caixaId, Guid vendaId, RetomarVendaPdvRequest? request, CancellationToken ct)
+    {
+        if (request?.Login?.Length > 100 || request?.Senha?.Length > 1024 ||
+            (string.IsNullOrWhiteSpace(request?.Login) != string.IsNullOrEmpty(request?.Senha)))
+            throw PdvException.Validacao("Informe login e senha completos do autorizador.");
+        var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        if (!await autorizacao.TemPermissaoAsync(usuarioId, "venda.retomar", ct))
+            throw PdvException.Proibido("Seu usuário não tem permissão para retomar vendas.");
+        await using var transacao = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var venda = await db.Vendas
+            .Where(x => x.Id == vendaId && x.OperacaoCaixaId == operacao.Id &&
+                x.OperadorId == usuarioId && x.Status == StatusVenda.Suspensa)
+            .SingleOrDefaultAsync(ct)
+            ?? throw PdvException.NaoEncontrado("A venda suspensa não foi encontrada para este operador e caixa.");
+        if (await db.Vendas.AnyAsync(x => x.OperacaoCaixaId == operacao.Id &&
+                x.Status == StatusVenda.EmAndamento, ct))
+            throw PdvException.Conflito("Suspenda ou conclua o carrinho atual antes de retomar outra venda.");
+
+        var itens = await db.ItensVenda.AsNoTracking()
+            .Where(x => x.VendaId == venda.Id && !x.Removido)
+            .Select(x => new { x.ProdutoId, x.Quantidade })
+            .ToListAsync(ct);
+        var saldos = await db.SaldosEstoque.AsNoTracking()
+            .Where(x => x.FilialId == operacao.FilialId && itens.Select(i => i.ProdutoId).Contains(x.ProdutoId))
+            .ToDictionaryAsync(x => x.ProdutoId, ct);
+        var estoqueNegativoHabilitado = await EstoqueNegativoHabilitadoAsync(operacao.FilialId, ct);
+        var gruposInsuficientes = new List<(Guid ProdutoId, decimal Quantidade)>();
+        foreach (var grupo in itens.GroupBy(x => x.ProdutoId))
+        {
+            if (!saldos.TryGetValue(grupo.Key, out var saldo) || !saldo.Disponivel)
+                throw PdvException.Conflito("A venda não pode ser retomada: há produto sem estoque disponível configurado.");
+            if (saldo.Quantidade < grupo.Sum(x => x.Quantidade))
+            {
+                if (!estoqueNegativoHabilitado)
+                    throw PdvException.Conflito("A venda não pode ser retomada: o estoque mudou e a filial não permite estoque negativo.");
+                gruposInsuficientes.Add((grupo.Key, grupo.Sum(x => x.Quantidade)));
+            }
+        }
+
+        if (gruposInsuficientes.Count > 0 &&
+            !await autorizacao.TemPermissaoAsync(usuarioId, "estoque.negativo.permitir", ct))
+        {
+            if (string.IsNullOrWhiteSpace(request?.Login) || string.IsNullOrEmpty(request.Senha))
+                throw PdvException.Proibido("A venda excede o estoque. Informe as credenciais de outro usuário autorizado.");
+            var empresaId = usuarioAtual.EmpresaId
+                ?? throw PdvException.NaoAutenticado("A empresa da sessão não está disponível.");
+            var aprovador = await autenticacao.ReautenticarParaAutorizacaoAsync(
+                empresaId, request.Login, request.Senha, ct);
+            if (aprovador is null)
+                throw PdvException.NaoAutorizado("As credenciais do autorizador são inválidas.");
+            if (aprovador.Id == usuarioId)
+                throw PdvException.Proibido("Quem solicitou a retomada não pode autorizá-la.");
+            if (!await db.UsuariosFiliais.AnyAsync(
+                    x => x.UsuarioId == aprovador.Id && x.FilialId == operacao.FilialId, ct))
+                throw PdvException.Proibido("O autorizador não tem acesso a esta filial.");
+            if (!await autorizacao.TemPermissaoAsync(aprovador.Id, "estoque.negativo.permitir", ct))
+                throw PdvException.Proibido("O autorizador não possui a permissão de estoque negativo.");
+
+            var agora = DateTime.UtcNow;
+            foreach (var grupo in gruposInsuficientes)
+            {
+                db.Autorizacoes.Add(new AutorizacaoOperacao
+                {
+                    EmpresaId = empresaId,
+                    FilialId = operacao.FilialId,
+                    SolicitanteId = usuarioId,
+                    AutorizadorId = aprovador.Id,
+                    Operacao = "estoque.negativo.permitir",
+                    Referencia = $"venda:{venda.Id};produto:{grupo.ProdutoId};quantidade:{grupo.Quantidade}",
+                    Resultado = ResultadoAutorizacao.Aprovada,
+                    SolicitadaEmUtc = agora,
+                    DecididaEmUtc = agora
+                });
+            }
+        }
+
+        venda.Status = StatusVenda.EmAndamento;
+        venda.SuspensaEmUtc = null;
+        await db.SaveChangesAsync(ct);
+        await transacao.CommitAsync(ct);
+        return await ObterCarrinhoAsync(caixaId, ct);
+    }
+
+    private async Task<bool> EstoqueNegativoHabilitadoAsync(Guid filialId, CancellationToken ct)
+    {
+        var filial = await db.Filiais.AsNoTracking().Where(x => x.Id == filialId)
+            .Select(x => new { x.EmpresaId, x.PermiteEstoqueNegativo }).SingleAsync(ct);
+        return filial.PermiteEstoqueNegativo ?? await db.Empresas.AsNoTracking()
+            .Where(x => x.Id == filial.EmpresaId).Select(x => x.PermiteEstoqueNegativo).SingleAsync(ct);
+    }
+
+    private async Task<(Guid UsuarioId, OperacaoCaixa Operacao)> ObterOperacaoAsync(Guid caixaId, CancellationToken ct)
+    {
+        var usuarioId = await ExigirPermissaoAsync("caixa.consultar", ct);
+        var operacao = await db.OperacoesCaixa
+            .Where(x => x.CaixaId == caixaId && x.UsuarioAberturaId == usuarioId && x.EncerradoEmUtc == null)
+            .SingleOrDefaultAsync(ct)
+            ?? throw PdvException.Conflito("Abra um caixa vinculado ao seu usuário antes de operar o PDV.");
+        if (!await db.UsuariosFiliais.AnyAsync(x => x.UsuarioId == usuarioId && x.FilialId == operacao.FilialId, ct))
+            throw PdvException.NaoEncontrado("O caixa não está disponível para este usuário.");
+        return (usuarioId, operacao);
+    }
+
+    private async Task<Guid> ExigirPermissaoAsync(string codigo, CancellationToken ct)
+    {
+        var usuarioId = usuarioAtual.UsuarioId is Guid id && id != Guid.Empty
+            ? id
+            : throw PdvException.NaoAutenticado("A sessão do usuário não está disponível.");
+        if (usuarioAtual.EmpresaId is not Guid empresaId || empresaId == Guid.Empty)
+            throw PdvException.NaoAutenticado("A empresa da sessão não está disponível.");
+        if (!await autorizacao.TemPermissaoAsync(usuarioId, codigo, ct))
+            throw PdvException.Proibido("Seu usuário não tem permissão para esta operação.");
+        return usuarioId;
+    }
+
+    private static void ValidarQuantidade(decimal quantidade, bool pesavel, int precisao)
+    {
+        if (precisao is < 0 or > 6 || (!pesavel && quantidade != decimal.Truncate(quantidade)) ||
+            (pesavel && decimal.Round(quantidade, precisao) != quantidade))
+            throw PdvException.Validacao(pesavel
+                ? $"A quantidade aceita no máximo {precisao} casas decimais."
+                : "Este produto aceita somente quantidades inteiras.", "quantidade");
+    }
+}
+
+public sealed record OperacaoAbertaPdvDto(
+    Guid OperacaoId, Guid CaixaId, string CaixaCodigo, string CaixaNome,
+    Guid FilialId, string FilialCodigo, string FilialNome, DateTime AbertoEmUtc);
+public sealed record ProdutoConsultaPdvDto(
+    Guid ProdutoId, string Descricao, string UnidadeMedida,
+    bool Pesavel, int PrecisaoQuantidade, bool Cortesia,
+    decimal? PrecoVenda, bool EstoqueConfigurado, decimal QuantidadeEstoque, bool Disponivel);
+public sealed record AdicionarItemPdvRequest(Guid ProdutoId, decimal Quantidade = 1m);
+public sealed record AtualizarQuantidadePdvRequest(decimal Quantidade);
+public sealed record CarrinhoPdvDto(Guid? VendaId, IReadOnlyList<ItemCarrinhoPdvDto> Itens, decimal Total);
+public sealed record ItemCarrinhoPdvDto(Guid ItemId, Guid ProdutoId, string Descricao,
+    string UnidadeMedida, decimal Quantidade, decimal PrecoUnitario, decimal Subtotal, bool Removido,
+    bool Pesavel, int PrecisaoQuantidade, bool Cortesia);
+public sealed record RemoverItemPdvRequest(
+    bool Confirmado, string? Login, string? Senha, string? Justificativa);
+public sealed record VendaSuspensaPdvDto(
+    Guid VendaId, DateTime IniciadaEmUtc, DateTime? SuspensaEmUtc, int QuantidadeItens, decimal Total);
+public sealed record RetomarVendaPdvRequest(string? Login, string? Senha);
+
+public sealed class PdvException(int statusCode, string mensagem, string campo = "pdv") : Exception(mensagem)
+{
+    public int StatusCode { get; } = statusCode;
+    public string Campo { get; } = campo;
+    public static PdvException Validacao(string mensagem, string campo = "pdv") => new(400, mensagem, campo);
+    public static PdvException NaoAutenticado(string mensagem) => new(401, mensagem);
+    public static PdvException Proibido(string mensagem) => new(403, mensagem);
+    public static PdvException NaoAutorizado(string mensagem) => new(401, mensagem);
+    public static PdvException NaoEncontrado(string mensagem) => new(404, mensagem);
+    public static PdvException Conflito(string mensagem) => new(409, mensagem);
+}

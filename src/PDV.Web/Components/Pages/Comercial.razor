@@ -1,0 +1,167 @@
+@page "/comercial"
+@attribute [Authorize]
+@using System.Globalization
+@using PDV.Web.Autenticacao
+@inject ComercialApiClient ApiComercial
+
+<PageTitle>Preços e custos | PDV Web</PageTitle>
+
+<h1>Preços e custos</h1>
+<p class="text-muted">Condições comerciais específicas por filial. O catálogo de produtos permanece compartilhado pela empresa.</p>
+
+@if (!string.IsNullOrWhiteSpace(_erro))
+{
+    <div class="alert alert-danger" role="alert">@_erro</div>
+}
+@if (!string.IsNullOrWhiteSpace(_sucesso))
+{
+    <div class="alert alert-success" role="status">@_sucesso</div>
+}
+@if (_carregando)
+{
+    <p role="status">Carregando condições comerciais...</p>
+}
+else if (_filiais.Count == 0)
+{
+    <p class="text-muted">Não há filiais disponíveis para este usuário.</p>
+}
+else
+{
+    <div class="mb-4" style="max-width: 28rem">
+        <label class="form-label" for="comercial-filial">Filial</label>
+        <InputSelect id="comercial-filial" class="form-select" @bind-Value="_filialId" @bind-Value:after="SelecionarFilialAsync">
+            @foreach (var filial in _filiais)
+            {
+                <option value="@filial.Id">@filial.Codigo — @filial.Nome</option>
+            }
+        </InputSelect>
+    </div>
+
+    @if (_filialId is not null)
+    {
+        @if (_produtos.Count == 0)
+        {
+            <p class="text-muted">Nenhum produto cadastrado.</p>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th>Produto</th><th>Custo médio</th><th>Último custo</th>
+                            <th>Markup (%)</th><th>Preço sugerido</th><th>Preço de venda</th><th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var produto in _produtos)
+                        {
+                            <tr @key="produto.ProdutoId">
+                                <td>@produto.Descricao <small class="text-muted">(@produto.UnidadeMedida)</small></td>
+                                <td><InputNumber class="form-control form-control-sm" step="0.01" min="0" @bind-Value="produto.CustoMedio" /></td>
+                                <td><InputNumber class="form-control form-control-sm" step="0.01" min="0" @bind-Value="produto.UltimoCustoAquisicao" /></td>
+                                <td><InputNumber class="form-control form-control-sm" step="0.0001" min="0" @bind-Value="produto.MarkupPercentual" /></td>
+                                <td>@FormatarMoeda(PrecoSugerido(produto))</td>
+                                <td><InputNumber class="form-control form-control-sm" step="0.01" min="0" @bind-Value="produto.PrecoVenda" /></td>
+                                <td>
+                                    <button class="btn btn-sm btn-primary" type="button" disabled="@_salvando" @onclick="() => SalvarAsync(produto)">
+                                        Salvar
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+}
+
+@code {
+    private static readonly CultureInfo CulturaBrasileira = CultureInfo.GetCultureInfo("pt-BR");
+    private IReadOnlyList<ComercialApiClient.FilialDto> _filiais = [];
+    private List<ItemComercial> _produtos = [];
+    private Guid? _filialId;
+    private bool _carregando = true;
+    private bool _salvando;
+    private string? _erro;
+    private string? _sucesso;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _filiais = await ApiComercial.ListarFiliaisAsync();
+            _filialId = _filiais.FirstOrDefault()?.Id;
+            if (_filialId is Guid id) await CarregarProdutosAsync(id);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = ex.Message;
+        }
+        finally { _carregando = false; }
+    }
+
+    private async Task SelecionarFilialAsync()
+    {
+        _erro = _sucesso = null;
+        _produtos.Clear();
+        if (_filialId is Guid id)
+        {
+            _carregando = true;
+            try { await CarregarProdutosAsync(id); }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = ex.Message; }
+            finally { _carregando = false; }
+        }
+    }
+
+    private async Task CarregarProdutosAsync(Guid filialId)
+    {
+        var itens = await ApiComercial.ListarProdutosAsync(filialId);
+        _produtos = itens.Select(x => new ItemComercial(x)).ToList();
+    }
+
+    private async Task SalvarAsync(ItemComercial produto)
+    {
+        if (_filialId is not Guid filialId) return;
+        _erro = _sucesso = null;
+        _salvando = true;
+        try
+        {
+            var atualizado = await ApiComercial.AtualizarAsync(filialId, produto.ProdutoId,
+                new ComercialApiClient.AtualizarRequest(
+                    produto.CustoMedio, produto.UltimoCustoAquisicao, produto.MarkupPercentual, produto.PrecoVenda));
+            produto.Atualizar(atualizado);
+            _sucesso = $"Condições comerciais de {produto.Descricao} salvas.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = ex.Message; }
+        finally { _salvando = false; }
+    }
+
+    private static decimal? PrecoSugerido(ItemComercial produto)
+        => produto.CustoMedio is decimal custo && produto.MarkupPercentual is decimal markup
+            ? decimal.Round(custo * (1m + markup / 100m), 2, MidpointRounding.AwayFromZero)
+            : null;
+
+    private static string FormatarMoeda(decimal? valor)
+        => valor?.ToString("C2", CulturaBrasileira) ?? "—";
+
+    private sealed class ItemComercial(ComercialApiClient.ProdutoDto produto)
+    {
+        public Guid ProdutoId { get; } = produto.ProdutoId;
+        public string Descricao { get; } = produto.Descricao;
+        public string UnidadeMedida { get; } = produto.UnidadeMedida;
+        public decimal? CustoMedio { get; set; } = produto.CustoMedio;
+        public decimal? UltimoCustoAquisicao { get; set; } = produto.UltimoCustoAquisicao;
+        public decimal? MarkupPercentual { get; set; } = produto.MarkupPercentual;
+        public decimal? PrecoVenda { get; set; } = produto.PrecoVenda;
+
+        public void Atualizar(ComercialApiClient.ProdutoDto atualizado)
+        {
+            CustoMedio = atualizado.CustoMedio;
+            UltimoCustoAquisicao = atualizado.UltimoCustoAquisicao;
+            MarkupPercentual = atualizado.MarkupPercentual;
+            PrecoVenda = atualizado.PrecoVenda;
+        }
+    }
+}

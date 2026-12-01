@@ -1,0 +1,60 @@
+namespace PDV.Domain;
+
+public class Caixa : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
+{
+    public Guid EmpresaId { get; set; }
+    public Guid FilialId { get; set; }
+    public string Codigo { get; set; } = "";
+    public string Nome { get; set; } = "";
+    public bool Ativo { get; set; } = true;
+}
+
+/// <summary>Período de operação de um caixa. O fechamento será registrado em etapa posterior.</summary>
+public class OperacaoCaixa : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
+{
+    public Guid EmpresaId { get; set; }
+    public Guid FilialId { get; set; }
+    public Guid CaixaId { get; set; }
+    public Guid UsuarioAberturaId { get; set; }
+    public DateTime AbertoEmUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? EncerradoEmUtc { get; set; }
+    public Guid? UsuarioEncerramentoId { get; set; }
+}
+
+public enum StatusVenda { EmAndamento = 1, Suspensa = 2, Finalizada = 3, Cancelada = 4 }
+
+/// <summary>Venda persistida durante a operação do PDV; não reserva estoque.</summary>
+public class Venda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
+{
+    public Guid EmpresaId { get; set; }
+    public Guid FilialId { get; set; }
+    public Guid OperacaoCaixaId { get; set; }
+    public Guid OperadorId { get; set; }
+    public StatusVenda Status { get; set; } = StatusVenda.EmAndamento;
+    public DateTime IniciadaEmUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? SuspensaEmUtc { get; set; }
+    public ICollection<ItemVenda> Itens { get; set; } = [];
+}
+
+/// <summary>Snapshot do preço vigente no instante em que o produto entrou no carrinho.</summary>
+public class ItemVenda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
+{
+    public Guid EmpresaId { get; set; }
+    public Guid FilialId { get; set; }
+    public Guid VendaId { get; set; }
+    public Guid ProdutoId { get; set; }
+    public string DescricaoProduto { get; set; } = "";
+    public string UnidadeMedida { get; set; } = "";
+    public bool Pesavel { get; set; }
+    public int PrecisaoQuantidade { get; set; }
+    public bool Cortesia { get; set; }
+    public decimal Quantidade { get; set; }
+    public decimal PrecoUnitario { get; set; }
+    public decimal Subtotal { get; set; }
+    public bool Removido { get; set; }
+    public DateTime? RemovidoEmUtc { get; set; }
+    public Guid? RemovidoPorId { get; set; }
+    public Guid? AutorizadorId { get; set; }
+    public Guid? AutorizacaoOperacaoId { get; set; }
+    public string? JustificativaRemocao { get; set; }
+}

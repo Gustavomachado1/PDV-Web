@@ -135,6 +135,9 @@ public sealed class CatalogoApiClient(
         string Descricao,
         Guid SubcategoriaId,
         string UnidadeMedida,
+        bool Pesavel,
+        int PrecisaoQuantidade,
+        bool Cortesia,
         string[] CodigosBarras,
         int Status,
         bool UsoInterno);
@@ -150,6 +153,9 @@ public sealed class CatalogoApiClient(
         string CategoriaNome,
         string DepartamentoNome,
         string UnidadeMedida,
+        bool Pesavel,
+        int PrecisaoQuantidade,
+        bool Cortesia,
         int Status,
         bool UsoInterno,
         string[] CodigosBarras);

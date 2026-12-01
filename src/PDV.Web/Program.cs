@@ -12,6 +12,9 @@ builder.Services.AddRazorComponents()
 builder.Services.AddMemoryCache();
 builder.Services.AddScoped<CatalogoApiClient>();
 builder.Services.AddScoped<EstoqueApiClient>();
+builder.Services.AddScoped<ComercialApiClient>();
+builder.Services.AddScoped<CaixaApiClient>();
+builder.Services.AddScoped<PdvApiClient>();
 builder.Services.AddSingleton<ITicketStore, ArmazenamentoTicketAutenticacao>();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>

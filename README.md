@@ -168,6 +168,9 @@ As operações devem respeitar as regras de autorização, o isolamento entre em
 - Registro de infraestrutura por injeção de dependência e `AuditoriaInterceptor`.
 - API com endpoint de saúde (`/saude`), endpoints de login, consulta da sessão e logout, Swagger em desenvolvimento e hub inicial de notificações.
 - Catálogo compartilhado de produtos, estoque isolado por filial, solicitações de movimentação com autorização de outro usuário e inventários completos/parciais com ajustes auditados.
+- Condições comerciais por filial com custo médio, último custo de aquisição, markup, preço sugerido e preço de venda; alterações ficam no histórico automático de auditoria.
+- Cadastro de caixas por filial e abertura de operação com identificação do operador, horário em UTC, permissões específicas e respeito ao limite da assinatura.
+- Pesquisa de produtos na frente de caixa condicionada a um caixa aberto pelo usuário; exibe preço e estoque da filial por descrição ou código de barras.
 - Autenticação da API por sessão opaca revogável: o token é armazenado como hash, a sessão dura oito horas e cinco tentativas inválidas podem bloquear o usuário por quinze minutos.
 - Login e logout integrados à interface Blazor. O navegador recebe um cookie `HttpOnly`, `Secure` e `SameSite=Lax`; o token da API fica no armazenamento de tickets do servidor web, não no armazenamento do navegador.
 - Claims de usuário, empresa e filial são obtidas após validação da sessão pela API.
@@ -175,13 +178,13 @@ As operações devem respeitar as regras de autorização, o isolamento entre em
 - Novas gravações recebem a empresa do contexto; gravações sem empresa válida ou que tentem alterar dados de outra empresa são rejeitadas.
 - Auditoria automática de alterações com valores anteriores e posteriores em JSON. O fluxo normal do EF Core impede alteração ou exclusão de registros de auditoria.
 
-**Validação mais recente:** `dotnet build` concluiu com sucesso e `dotnet test` aprovou os 42 testes da solução.
+**Validação mais recente:** `dotnet build` concluiu com sucesso e `dotnet test` aprovou os 61 testes da solução.
 
-O provisionamento inicial de empresa, filial, conta Administrador, perfis, permissões e plano é feito pelo comando administrativo de execução única `--bootstrap`. Para recuperar uma assinatura ausente em um banco local já provisionado, há o comando explícito `--provisionar-assinatura-local`, restrito a Development e com confirmação do banco; ele cria a assinatura Essencial ativa sem cobrança somente para desenvolvimento local. Consulte o [guia técnico](documentation/documentation/README.md) para conferir o banco e executar os comandos com segurança. Vendas, pagamentos, caixa, devoluções e a proteção da auditoria por permissões do banco de dados permanecem pendentes.
+O provisionamento inicial de empresa, filial, conta Administrador, perfis, permissões e plano é feito pelo comando administrativo de execução única `--bootstrap`. Para recuperar uma assinatura ausente em um banco local já provisionado, há o comando explícito `--provisionar-assinatura-local`, restrito a Development e com confirmação do banco; ele cria a assinatura Essencial ativa sem cobrança somente para desenvolvimento local. Consulte o [guia técnico](documentation/documentation/README.md) para conferir o banco e executar os comandos com segurança. A finalização de vendas, pagamentos, fechamento de caixa, devoluções e a proteção da auditoria por permissões do banco de dados permanecem pendentes.
 
 ### Migrações e catálogo padrão
 
-As migrações `CatalogoInicial`, `HierarquiaCatalogo`, `HistoricoCodigosBarras`, `EstoquePorFilial` e `IntegridadeFilialEstoque` criam as tabelas de departamentos, categorias, subcategorias, produtos, códigos de barras, saldos, movimentações e inventários; a migration de estoque também cadastra as permissões necessárias em bancos já provisionados. Elas foram geradas, mas não foram aplicadas a nenhum banco pelo agente. Antes de aplicar, faça backup e confirme que a connection string aponta para o ambiente e banco corretos. Gere e revise o SQL idempotente:
+As migrações `CatalogoInicial`, `HierarquiaCatalogo`, `HistoricoCodigosBarras`, `EstoquePorFilial`, `IntegridadeFilialEstoque`, `CondicoesComerciaisPorFilial`, `AberturaBasicaDeCaixa`, `CarrinhoPersistente`, `RemocaoAuditavelDeItemVenda`, `SuspensaoRetomadaVenda` e `CortesiaEProdutosPesaveis` criam as tabelas de catálogo, estoque, condições comerciais, caixas, vendas e itens do carrinho, além dos campos de histórico, autorização de remoção, suspensão, cortesia e precisão de quantidade. Conforme confirmado pelo responsável pelo ambiente, as migrations até `SuspensaoRetomadaVenda` foram aplicadas ao banco local `PdvWeb`; `CortesiaEProdutosPesaveis` ainda precisa ser revisada e aplicada. Antes de aplicar migrations, faça backup e confirme que a connection string aponta para o ambiente e banco corretos. Gere e revise o SQL idempotente:
 
 ```powershell
 dotnet ef migrations script --idempotent --project src\PDV.Infrastructure\PDV.Infrastructure.csproj --startup-project src\PDV.API\PDV.API.csproj --output pdv-migrations.sql
@@ -210,8 +213,8 @@ O armazenamento de tickets de autenticação da interface web é mantido em mem�
 | Fase | Descrição | Situação |
 |---|---|---|
 | 1 | Fundação, isolamento e autenticação | Parcialmente implementada; autenticação da API e login web integrados |
-| 2 | Produtos, cadastros e estoque | Parcialmente implementada; catálogo, estoque básico e inventário por filial disponíveis |
-| 3 | Frente de caixa e relatórios | Planejada |
+| 2 | Produtos, cadastros e estoque | Parcialmente implementada; catálogo, estoque, inventário, condições comerciais por filial e consulta de produtos no PDV disponíveis |
+| 3 | Gestão de caixa e relatórios | Parcialmente implementada; cadastro e abertura básica de caixas disponíveis, fechamento e movimentações pendentes |
 | 4 | Clientes, devoluções e créditos | Planejada |
 | 5 | Operação offline | Planejada |
 | 6 | Recursos complementares, IA, assinaturas e notificações | Planejada |
@@ -221,7 +224,7 @@ A implementação seguirá a sequência estabelecida no documento oficial de Esc
 ## 8. Próximas atividades
 
 1. Completar os requisitos de acesso ainda pendentes, como recuperação de senha, gestão de usuários e permissões, PIN e autorização para outras operações.
-2. Avançar produtos para condições comerciais, custo e preço por filial.
+2. Integrar preços e disponibilidade ao fluxo de vendas da frente de caixa.
 3. Restringir UPDATE e DELETE na tabela de auditoria também por meio das permissões do banco de dados.
 4. Definir o contexto administrativo global do SaaS sem comprometer o isolamento entre empresas.
 5. Definir os limites concretos de operação offline e avaliar a tecnologia da frente de caixa para esse cenário.

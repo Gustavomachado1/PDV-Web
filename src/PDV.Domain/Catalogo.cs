@@ -34,6 +34,9 @@ public class Produto : EntidadeBase, IEmpresaScoped, IAuditavel
     public Guid SubcategoriaId { get; set; }
     public string Descricao { get; set; } = "";
     public string UnidadeMedida { get; set; } = "";
+    public bool Pesavel { get; set; }
+    public int PrecisaoQuantidade { get; set; }
+    public bool Cortesia { get; set; }
     public StatusProduto Status { get; set; } = StatusProduto.Ativo;
     public bool UsoInterno { get; set; }
     public Subcategoria? Subcategoria { get; set; }

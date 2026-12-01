@@ -189,6 +189,19 @@ else
                             <InputCheckbox id="produto-uso-interno" class="form-check-input" @bind-Value="_produtoForm.UsoInterno" />
                             <label class="form-check-label" for="produto-uso-interno">Uso interno (não destinado à revenda)</label>
                         </div>
+                        <div class="form-check mt-2">
+                            <InputCheckbox id="produto-pesavel" class="form-check-input" @bind-Value="_produtoForm.Pesavel" />
+                            <label class="form-check-label" for="produto-pesavel">Produto pesável (aceita quantidade fracionada)</label>
+                        </div>
+                        @if (_produtoForm.Pesavel)
+                        {
+                            <label class="form-label mt-2" for="produto-precisao">Casas decimais permitidas</label>
+                            <InputNumber id="produto-precisao" class="form-control" min="0" max="6" @bind-Value="_produtoForm.PrecisaoQuantidade" />
+                        }
+                        <div class="form-check mt-2">
+                            <InputCheckbox id="produto-cortesia" class="form-check-input" @bind-Value="_produtoForm.Cortesia" />
+                            <label class="form-check-label" for="produto-cortesia">Produto pode ser vendido como cortesia gratuita</label>
+                        </div>
                         <div class="d-flex gap-2 mt-3">
                             <button class="btn btn-primary" type="submit" disabled="@(_categorias.Count == 0)">
                                 @(_produtoId is null ? "Adicionar produto" : "Salvar produto")
@@ -224,6 +237,7 @@ else
                                 <th>Descrição</th>
                                 <th>Categoria</th>
                                 <th>Unidade</th>
+                                <th>Venda</th>
                                 <th>Uso</th>
                                 <th>Códigos de barras</th>
                                 <th>Situação</th>
@@ -237,6 +251,7 @@ else
                                     <td>@produto.Descricao</td>
                                     <td>@produto.DepartamentoNome / @produto.CategoriaNome</td>
                                     <td>@produto.UnidadeMedida</td>
+                                    <td>@(produto.Pesavel ? $"Pesável ({produto.PrecisaoQuantidade} casas)" : "Inteira")@(produto.Cortesia ? " · Cortesia" : "")</td>
                                     <td>@(produto.UsoInterno ? "Interno" : "Revenda")</td>
                                     <td>@string.Join(", ", produto.CodigosBarras)</td>
                                     <td>@NomeStatus(produto.Status)</td>
@@ -339,6 +354,9 @@ else
             _produtoForm.Descricao.Trim(),
             subcategoriaId,
             _produtoForm.UnidadeMedida.Trim(),
+            _produtoForm.Pesavel,
+            _produtoForm.PrecisaoQuantidade,
+            _produtoForm.Cortesia,
             _produtoForm.CodigosBarras.Split(
                 ['\r', '\n', ',', ';'],
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
@@ -463,6 +481,9 @@ else
         _produtoForm.Descricao = produto.Descricao;
         _produtoForm.SubcategoriaId = produto.SubcategoriaId;
         _produtoForm.UnidadeMedida = produto.UnidadeMedida;
+        _produtoForm.Pesavel = produto.Pesavel;
+        _produtoForm.PrecisaoQuantidade = produto.PrecisaoQuantidade;
+        _produtoForm.Cortesia = produto.Cortesia;
         _produtoForm.CodigosBarras = string.Join(Environment.NewLine, produto.CodigosBarras);
         _produtoForm.Status = produto.Status;
         _produtoForm.UsoInterno = produto.UsoInterno;
@@ -496,6 +517,9 @@ else
         _produtoForm.Descricao = "";
         _produtoForm.SubcategoriaId = null;
         _produtoForm.UnidadeMedida = "";
+        _produtoForm.Pesavel = false;
+        _produtoForm.PrecisaoQuantidade = 0;
+        _produtoForm.Cortesia = false;
         _produtoForm.CodigosBarras = "";
         _produtoForm.Status = 1;
         _produtoForm.UsoInterno = false;
@@ -565,6 +589,10 @@ else
 
         [Required(ErrorMessage = "Selecione a unidade de medida.")]
         public string UnidadeMedida { get; set; } = "";
+
+        public bool Pesavel { get; set; }
+        public int PrecisaoQuantidade { get; set; }
+        public bool Cortesia { get; set; }
 
         public string CodigosBarras { get; set; } = "";
         public int Status { get; set; } = 1;

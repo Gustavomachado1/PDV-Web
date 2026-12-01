@@ -1,0 +1,71 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Components.Authorization;
+
+namespace PDV.Web.Autenticacao;
+
+public sealed class CaixaApiClient(
+    IHttpClientFactory clientes,
+    AuthenticationStateProvider estadoAutenticacao)
+{
+    public Task<IReadOnlyList<FilialDto>> ListarFiliaisAsync(CancellationToken ct = default)
+        => GetAsync<IReadOnlyList<FilialDto>>("api/caixas/filiais", ct);
+
+    public Task<IReadOnlyList<CaixaDto>> ListarAsync(Guid filialId, CancellationToken ct = default)
+        => GetAsync<IReadOnlyList<CaixaDto>>($"api/caixas/{filialId}", ct);
+
+    public Task<CaixaDto> CriarAsync(Guid filialId, CriarCaixaRequest request, CancellationToken ct = default)
+        => SendAsync<CaixaDto>(HttpMethod.Post, $"api/caixas/{filialId}", request, ct);
+
+    public Task<CaixaDto> AbrirAsync(Guid filialId, Guid caixaId, CancellationToken ct = default)
+        => SendAsync<CaixaDto>(HttpMethod.Post, $"api/caixas/{filialId}/{caixaId}/abrir", null, ct);
+
+    private async Task<T> GetAsync<T>(string caminho, CancellationToken ct)
+    {
+        using var request = await CriarRequisicaoAsync(HttpMethod.Get, caminho, null, ct);
+        using var response = await clientes.CreateClient("PdvApi").SendAsync(request, ct);
+        ValidarResposta(response);
+        return await response.Content.ReadFromJsonAsync<T>(cancellationToken: ct)
+            ?? throw new InvalidOperationException("A API retornou uma resposta vazia para os caixas.");
+    }
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string caminho, object? body, CancellationToken ct)
+    {
+        using var request = await CriarRequisicaoAsync(method, caminho, body, ct);
+        using var response = await clientes.CreateClient("PdvApi").SendAsync(request, ct);
+        ValidarResposta(response);
+        return await response.Content.ReadFromJsonAsync<T>(cancellationToken: ct)
+            ?? throw new InvalidOperationException("A API retornou uma resposta vazia para os caixas.");
+    }
+
+    private async Task<HttpRequestMessage> CriarRequisicaoAsync(
+        HttpMethod method, string caminho, object? body, CancellationToken ct)
+    {
+        var state = await estadoAutenticacao.GetAuthenticationStateAsync();
+        var token = state.User.FindFirst("api_access_token")?.Value;
+        if (string.IsNullOrWhiteSpace(token))
+            throw new UnauthorizedAccessException("A sessão da API não está disponível. Entre novamente.");
+        var request = new HttpRequestMessage(method, caminho);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (body is not null) request.Content = JsonContent.Create(body);
+        return request;
+    }
+
+    private static void ValidarResposta(HttpResponseMessage response)
+    {
+        if (response.IsSuccessStatusCode) return;
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            throw new UnauthorizedAccessException("Seu usuário não tem permissão para operar os caixas.");
+        if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict or HttpStatusCode.NotFound)
+            throw new InvalidOperationException(MensagemErroHttp.Para(response.StatusCode));
+        throw new HttpRequestException(MensagemErroHttp.Para(response.StatusCode), null, response.StatusCode);
+    }
+
+    public sealed record FilialDto(Guid Id, string Codigo, string Nome, bool PodeAbrir, bool PodeConfigurar);
+    public sealed record CaixaDto(
+        Guid Id, string Codigo, string Nome, bool Aberto,
+        Guid? OperadorId, string? OperadorNome, DateTime? AbertoEmUtc,
+        bool PodeAbrir = false, bool PodeConfigurar = false);
+    public sealed record CriarCaixaRequest(string Codigo, string Nome);
+}

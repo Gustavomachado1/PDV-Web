@@ -1,0 +1,102 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Components.Authorization;
+
+namespace PDV.Web.Autenticacao;
+
+public sealed class PdvApiClient(
+    IHttpClientFactory clientes,
+    AuthenticationStateProvider estadoAutenticacao)
+{
+    public Task<IReadOnlyList<OperacaoDto>> ListarMinhasOperacoesAbertasAsync(CancellationToken ct = default)
+        => GetAsync<IReadOnlyList<OperacaoDto>>("api/pdv/minhas-operacoes-abertas", ct);
+
+    public Task<IReadOnlyList<ProdutoDto>> BuscarProdutosAsync(
+        Guid caixaId, string busca, CancellationToken ct = default)
+        => GetAsync<IReadOnlyList<ProdutoDto>>(
+            $"api/pdv/caixas/{caixaId}/produtos?busca={Uri.EscapeDataString(busca)}", ct);
+
+    public Task<CarrinhoDto> ObterCarrinhoAsync(Guid caixaId, CancellationToken ct = default)
+        => GetAsync<CarrinhoDto>($"api/pdv/caixas/{caixaId}/carrinho", ct);
+
+    public Task<CarrinhoDto> AdicionarItemAsync(Guid caixaId, Guid produtoId, decimal quantidade = 1m,
+        CancellationToken ct = default)
+        => SendAsync<CarrinhoDto>(HttpMethod.Post, $"api/pdv/caixas/{caixaId}/carrinho/itens",
+            new AdicionarItemRequest(produtoId, quantidade), ct);
+
+    public Task<CarrinhoDto> AtualizarQuantidadeAsync(Guid caixaId, Guid itemId, decimal quantidade,
+        CancellationToken ct = default)
+        => SendAsync<CarrinhoDto>(HttpMethod.Put,
+            $"api/pdv/caixas/{caixaId}/carrinho/itens/{itemId}",
+            new AtualizarQuantidadeRequest(quantidade), ct);
+
+    public Task<CarrinhoDto> RemoverItemAsync(Guid caixaId, Guid itemId, string? login,
+        string? senha, string? justificativa, CancellationToken ct = default)
+        => SendAsync<CarrinhoDto>(HttpMethod.Post,
+            $"api/pdv/caixas/{caixaId}/carrinho/itens/{itemId}/remover",
+            new RemoverItemRequest(true, login, senha, justificativa), ct);
+
+    public Task SuspenderVendaAsync(Guid caixaId, CancellationToken ct = default)
+        => SendAsync<bool>(HttpMethod.Post, $"api/pdv/caixas/{caixaId}/carrinho/suspender", new { }, ct);
+
+    public Task<IReadOnlyList<VendaSuspensaDto>> ListarVendasSuspensasAsync(
+        Guid caixaId, CancellationToken ct = default)
+        => GetAsync<IReadOnlyList<VendaSuspensaDto>>($"api/pdv/caixas/{caixaId}/vendas-suspensas", ct);
+
+    public Task<CarrinhoDto> RetomarVendaAsync(Guid caixaId, Guid vendaId, string? login,
+        string? senha, CancellationToken ct = default)
+        => SendAsync<CarrinhoDto>(HttpMethod.Post,
+            $"api/pdv/caixas/{caixaId}/vendas-suspensas/{vendaId}/retomar",
+            new RetomarVendaRequest(login, senha), ct);
+
+    private async Task<T> GetAsync<T>(string caminho, CancellationToken ct)
+        => await EnviarAsync<T>(new HttpRequestMessage(HttpMethod.Get, caminho), ct);
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string caminho, object conteudo, CancellationToken ct)
+    {
+        var request = new HttpRequestMessage(method, caminho) { Content = JsonContent.Create(conteudo) };
+        return await EnviarAsync<T>(request, ct);
+    }
+
+    private async Task<T> EnviarAsync<T>(HttpRequestMessage request, CancellationToken ct)
+    {
+        var state = await estadoAutenticacao.GetAuthenticationStateAsync();
+        var token = state.User.FindFirst("api_access_token")?.Value;
+        if (string.IsNullOrWhiteSpace(token))
+            throw new UnauthorizedAccessException("A sessão da API não está disponível. Entre novamente.");
+
+        using (request)
+        {
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await clientes.CreateClient("PdvApi").SendAsync(request, ct);
+        if (response.IsSuccessStatusCode)
+            return await response.Content.ReadFromJsonAsync<T>(cancellationToken: ct)
+                ?? throw new InvalidOperationException("A API retornou uma resposta vazia para a frente de caixa.");
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            throw new UnauthorizedAccessException("Seu usuário não tem permissão para operar a frente de caixa.");
+        if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict or HttpStatusCode.NotFound)
+            throw new InvalidOperationException(MensagemErroHttp.Para(response.StatusCode));
+        throw new HttpRequestException(MensagemErroHttp.Para(response.StatusCode), null, response.StatusCode);
+        }
+    }
+
+    public sealed record OperacaoDto(
+        Guid OperacaoId, Guid CaixaId, string CaixaCodigo, string CaixaNome,
+        Guid FilialId, string FilialCodigo, string FilialNome, DateTime AbertoEmUtc);
+    public sealed record ProdutoDto(
+        Guid ProdutoId, string Descricao, string UnidadeMedida,
+        bool Pesavel, int PrecisaoQuantidade, bool Cortesia,
+        decimal? PrecoVenda, bool EstoqueConfigurado, decimal QuantidadeEstoque, bool Disponivel);
+    public sealed record AdicionarItemRequest(Guid ProdutoId, decimal Quantidade = 1m);
+    public sealed record AtualizarQuantidadeRequest(decimal Quantidade);
+    public sealed record RemoverItemRequest(
+        bool Confirmado, string? Login, string? Senha, string? Justificativa);
+    public sealed record CarrinhoDto(Guid? VendaId, IReadOnlyList<ItemCarrinhoDto> Itens, decimal Total);
+    public sealed record ItemCarrinhoDto(Guid ItemId, Guid ProdutoId, string Descricao,
+        string UnidadeMedida, decimal Quantidade, decimal PrecoUnitario, decimal Subtotal, bool Removido,
+        bool Pesavel, int PrecisaoQuantidade, bool Cortesia);
+    public sealed record VendaSuspensaDto(
+        Guid VendaId, DateTime IniciadaEmUtc, DateTime? SuspensaEmUtc, int QuantidadeItens, decimal Total);
+    public sealed record RetomarVendaRequest(string? Login, string? Senha);
+}

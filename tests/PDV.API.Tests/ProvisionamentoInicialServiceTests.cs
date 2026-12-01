@@ -35,6 +35,9 @@ public class ProvisionamentoInicialServiceTests
         Assert.Contains(perfis, perfil => perfil.Nome == "Estoquista" && perfil.Tipo == TipoPerfil.Estoquista);
         Assert.Equal(new[]
             {
+                "caixa.abrir",
+                "caixa.configurar",
+                "caixa.consultar",
                 "catalogo.gerenciar",
                 "estoque.configurar",
                 "estoque.consultar",
@@ -45,7 +48,11 @@ public class ProvisionamentoInicialServiceTests
                 "estoque.negativo.configurar",
                 "estoque.negativo.permitir",
                 "usuarios.gerenciar",
-                "venda.cancelar"
+                "venda.cancelar",
+                "venda.item.remover",
+                "venda.retomar",
+                "venda.suspender",
+                "venda.suspensa.consultar"
             },
             permissoes.Select(permissao => permissao.Codigo).Order().ToArray());
         var perfilAdministrador = perfis.Single(perfil => perfil.Tipo == TipoPerfil.Administrador);
@@ -57,6 +64,16 @@ public class ProvisionamentoInicialServiceTests
         Assert.Contains(vinculosPermissao, vinculo =>
             vinculo.PerfilId == perfilGerente.Id &&
             vinculo.PermissaoId == permissoes.Single(x => x.Codigo == "estoque.movimento.entrada.autorizar").Id);
+        Assert.Contains(vinculosPermissao, vinculo =>
+            vinculo.PerfilId == perfilGerente.Id &&
+            vinculo.PermissaoId == permissoes.Single(x => x.Codigo == "caixa.configurar").Id);
+        var perfilOperador = perfis.Single(perfil => perfil.Tipo == TipoPerfil.Operador);
+        Assert.Contains(vinculosPermissao, vinculo =>
+            vinculo.PerfilId == perfilOperador.Id &&
+            vinculo.PermissaoId == permissoes.Single(x => x.Codigo == "caixa.abrir").Id);
+        Assert.DoesNotContain(vinculosPermissao, vinculo =>
+            vinculo.PerfilId == perfilOperador.Id &&
+            vinculo.PermissaoId == permissoes.Single(x => x.Codigo == "caixa.configurar").Id);
         var perfilEstoquista = perfis.Single(perfil => perfil.Tipo == TipoPerfil.Estoquista);
         Assert.Contains(vinculosPermissao, vinculo =>
             vinculo.PerfilId == perfilEstoquista.Id &&

@@ -1,0 +1,450 @@
+@page "/pdv"
+@attribute [Authorize]
+@using System.Globalization
+@using PDV.Web.Autenticacao
+@inject PdvApiClient ApiPdv
+
+<PageTitle>Frente de caixa | PDV Web</PageTitle>
+
+<h1>Frente de caixa</h1>
+<p class="text-muted">Pesquise produtos na filial do caixa aberto pelo seu usuário.</p>
+
+@if (!string.IsNullOrWhiteSpace(_erro))
+{
+    <div class="alert alert-danger" role="alert">@_erro</div>
+}
+@if (_carregando)
+{
+    <p role="status">Carregando caixa...</p>
+}
+else if (_operacoes.Count == 0)
+{
+    <div class="alert alert-info">Abra um caixa para iniciar a consulta de produtos da frente de caixa.</div>
+}
+else
+{
+    <div class="mb-4" style="max-width: 36rem">
+        <label class="form-label" for="pdv-caixa">Caixa em operação</label>
+        <InputSelect id="pdv-caixa" class="form-select" @bind-Value="_caixaId" @bind-Value:after="SelecionarCaixaAsync">
+            @foreach (var operacao in _operacoes)
+            {
+                <option value="@operacao.CaixaId">
+                    @operacao.FilialCodigo — @operacao.CaixaCodigo / @operacao.CaixaNome
+                </option>
+            }
+        </InputSelect>
+    </div>
+
+    @if (_caixaId is Guid)
+    {
+        <section class="card mb-4">
+            <div class="card-body">
+                <h2 class="h5">Carrinho</h2>
+                @if (_carrinho.Itens.Count == 0)
+                {
+                    <p class="text-muted mb-0">Nenhum item adicionado. O carrinho é salvo automaticamente.</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle">
+                            <thead><tr><th>Produto</th><th>Quantidade</th><th>Preço unitário</th><th>Subtotal</th><th></th></tr></thead>
+                            <tbody>
+                                @foreach (var item in _carrinho.Itens)
+                                {
+                                    <tr @key="item.ItemId" class="@(item.Removido ? "table-secondary" : null)">
+                                        <td>
+                                            @item.Descricao <small class="text-muted">(@item.UnidadeMedida)</small>
+                                            @if (item.Removido) { <span class="badge text-bg-secondary ms-2">Removido</span> }
+                                            @if (item.Cortesia && item.PrecoUnitario == 0m) { <span class="badge text-bg-info ms-2">Cortesia</span> }
+                                        </td>
+                                        <td>
+                                            <input class="form-control form-control-sm" type="number" min="@PassoQuantidade(item.Pesavel, item.PrecisaoQuantidade)" step="@PassoQuantidade(item.Pesavel, item.PrecisaoQuantidade)"
+                                                style="max-width: 7rem" value="@QuantidadeEditavel(item)"
+                                                disabled="@item.Removido"
+                                                @onchange="evento => AlterarQuantidadeEditavel(item.ItemId, evento.Value)" />
+                                        </td>
+                                        <td>@FormatarMoeda(item.PrecoUnitario)</td>
+                                        <td>@FormatarMoeda(item.Subtotal)</td>
+                                        <td>
+                                            @if (!item.Removido)
+                                            {
+                                                <button class="btn btn-sm btn-outline-secondary me-1" @onclick="() => AtualizarQuantidadeAsync(item)" disabled="@_atualizando">Atualizar</button>
+                                                <button class="btn btn-sm btn-outline-danger" @onclick="() => PrepararRemocao(item)" disabled="@(_atualizando || _removendo)">Remover</button>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                            <tfoot>
+                                <tr>
+                                    <th colspan="3">Total</th>
+                                    <th>@FormatarMoeda(_carrinho.Total)</th>
+                                    <th><button class="btn btn-sm btn-outline-warning" @onclick="SuspenderVendaAsync" disabled="@_suspendendo">Suspender venda</button></th>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section class="card mb-4">
+            <div class="card-body">
+                <h2 class="h5">Minhas vendas suspensas</h2>
+                @if (_vendasSuspensas.Count == 0)
+                {
+                    <p class="text-muted mb-0">Você não tem vendas suspensas neste caixa.</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle">
+                            <thead><tr><th>Suspensa em</th><th>Itens</th><th>Total</th><th></th></tr></thead>
+                            <tbody>
+                                @foreach (var venda in _vendasSuspensas)
+                                {
+                                    <tr @key="venda.VendaId">
+                                        <td>@(venda.SuspensaEmUtc?.ToLocalTime().ToString("g", CulturaBrasileira))</td>
+                                        <td>@venda.QuantidadeItens</td>
+                                        <td>@FormatarMoeda(venda.Total)</td>
+                                        <td><button class="btn btn-sm btn-outline-primary" @onclick="() => PrepararRetomada(venda)" disabled="@_retomando">Retomar</button></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </section>
+
+        @if (_vendaRetomada is not null)
+        {
+            <section class="card border-primary mb-4">
+                <div class="card-body">
+                    <h2 class="h5">Confirmar retomada</h2>
+                    <p>A venda contém @_vendaRetomada.QuantidadeItens item(ns), totalizando @FormatarMoeda(_vendaRetomada.Total). O estoque será revalidado.</p>
+                    <label class="form-label" for="pdv-retomada-login">Login do autorizador, se o estoque for insuficiente</label>
+                    <InputText id="pdv-retomada-login" class="form-control mb-2" autocomplete="username" @bind-Value="_loginAutorizadorRetomada" />
+                    <label class="form-label" for="pdv-retomada-senha">Senha do autorizador, se necessário</label>
+                    <InputText id="pdv-retomada-senha" type="password" class="form-control mb-3" autocomplete="current-password" @bind-Value="_senhaAutorizadorRetomada" />
+                    <button class="btn btn-primary me-2" @onclick="ConfirmarRetomadaAsync" disabled="@_retomando">
+                        @(_retomando ? "Retomando..." : "Confirmar retomada")
+                    </button>
+                    <button class="btn btn-outline-secondary" @onclick="CancelarRetomada" disabled="@_retomando">Cancelar</button>
+                </div>
+            </section>
+        }
+
+        @if (_itemRemocao is not null)
+        {
+            <section class="card border-danger mb-4" aria-labelledby="confirmar-remocao-titulo">
+                <div class="card-body">
+                    <h2 id="confirmar-remocao-titulo" class="h5">Confirmar remoção do item</h2>
+                    <p>Remover @_itemRemocao.Descricao, quantidade @_itemRemocao.Quantidade? O registro permanecerá no histórico do carrinho.</p>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label" for="pdv-autorizador-login">Login do autorizador, se necessário</label>
+                            <InputText id="pdv-autorizador-login" class="form-control" autocomplete="username" @bind-Value="_autorizadorLogin" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="pdv-autorizador-senha">Senha do autorizador, se necessário</label>
+                            <InputText id="pdv-autorizador-senha" type="password" class="form-control" autocomplete="current-password" @bind-Value="_autorizadorSenha" />
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label" for="pdv-remocao-justificativa">Justificativa, quando aplicável</label>
+                            <InputText id="pdv-remocao-justificativa" class="form-control" maxlength="500" @bind-Value="_justificativaRemocao" />
+                        </div>
+                    </div>
+                    <p class="form-text">Se seu usuário não tiver permissão, informe as credenciais de outra pessoa autorizada. A senha é usada apenas para validar a autorização.</p>
+                    <button class="btn btn-danger me-2" @onclick="ConfirmarRemocaoAsync" disabled="@_removendo">
+                        @(_removendo ? "Removendo..." : "Confirmar remoção")
+                    </button>
+                    <button class="btn btn-outline-secondary" @onclick="CancelarRemocao" disabled="@_removendo">Manter item</button>
+                </div>
+            </section>
+        }
+
+        <section class="card mb-4">
+            <div class="card-body">
+                <h2 class="h5">Pesquisar produto</h2>
+                <EditForm Model="_form" OnValidSubmit="BuscarAsync">
+                    <DataAnnotationsValidator />
+                    <div class="input-group">
+                        <InputText id="pdv-busca" class="form-control" placeholder="Descrição ou código de barras"
+                            autocomplete="off" autofocus @bind-Value="_form.Busca" />
+                        <button class="btn btn-primary" type="submit" disabled="@_buscando">Pesquisar</button>
+                    </div>
+                    <ValidationMessage For="() => _form.Busca" />
+                </EditForm>
+            </div>
+        </section>
+
+        @if (_buscando)
+        {
+            <p role="status">Pesquisando produtos...</p>
+        }
+        else if (_pesquisou && _produtos.Count == 0)
+        {
+            <p class="text-muted" role="status">Nenhum produto ativo encontrado.</p>
+        }
+        else if (_produtos.Count > 0)
+        {
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead><tr><th>Produto</th><th>Preço nesta filial</th><th>Estoque</th><th>Disponibilidade</th><th>Quantidade</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var produto in _produtos)
+                        {
+                            <tr @key="produto.ProdutoId">
+                                <td>@produto.Descricao <small class="text-muted">(@produto.UnidadeMedida)</small></td>
+                                <td>@FormatarMoeda(produto.PrecoVenda)</td>
+                                <td>@(produto.EstoqueConfigurado ? produto.QuantidadeEstoque.ToString("0.######") : "Não configurado")</td>
+                                <td>@(produto.Disponivel ? "Disponível" : "Indisponível")</td>
+                                <td>
+                                    <input class="form-control form-control-sm" type="number" min="@PassoQuantidade(produto.Pesavel, produto.PrecisaoQuantidade)"
+                                        step="@PassoQuantidade(produto.Pesavel, produto.PrecisaoQuantidade)"
+                                        style="max-width: 7rem" value="@QuantidadeProduto(produto)"
+                                        @onchange="evento => AlterarQuantidadeProduto(produto.ProdutoId, evento.Value)" />
+                                </td>
+                                <td>
+                                    @if (produto.Cortesia) { <span class="badge text-bg-info me-1">Elegível a cortesia</span> }
+                                    <button class="btn btn-sm btn-outline-primary" @onclick="() => AdicionarAsync(produto)" disabled="@_adicionando">Adicionar</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_produtos.Count == 50)
+            {
+                <p class="text-muted">Exibindo até 50 resultados. Refine a pesquisa para localizar outros produtos.</p>
+            }
+        }
+    }
+}
+
+@code {
+    private static readonly CultureInfo CulturaBrasileira = CultureInfo.GetCultureInfo("pt-BR");
+    private IReadOnlyList<PdvApiClient.OperacaoDto> _operacoes = [];
+    private IReadOnlyList<PdvApiClient.ProdutoDto> _produtos = [];
+    private PdvApiClient.CarrinhoDto _carrinho = new(null, [], 0m);
+    private IReadOnlyList<PdvApiClient.VendaSuspensaDto> _vendasSuspensas = [];
+    private Guid? _caixaId;
+    private bool _carregando = true;
+    private bool _buscando;
+    private bool _pesquisou;
+    private bool _adicionando;
+    private bool _atualizando;
+    private bool _removendo;
+    private bool _suspendendo;
+    private bool _retomando;
+    private string? _erro;
+    private PdvApiClient.ItemCarrinhoDto? _itemRemocao;
+    private PdvApiClient.VendaSuspensaDto? _vendaRetomada;
+    private string _autorizadorLogin = "";
+    private string _autorizadorSenha = "";
+    private string _justificativaRemocao = "";
+    private string _loginAutorizadorRetomada = "";
+    private string _senhaAutorizadorRetomada = "";
+    private readonly Dictionary<Guid, decimal> _quantidades = [];
+    private readonly Dictionary<Guid, decimal> _quantidadesBusca = [];
+    private PesquisaForm _form = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _operacoes = await ApiPdv.ListarMinhasOperacoesAbertasAsync();
+            _caixaId = _operacoes.FirstOrDefault()?.CaixaId;
+            if (_caixaId is Guid caixaId)
+            {
+                DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId));
+                _vendasSuspensas = await ApiPdv.ListarVendasSuspensasAsync(caixaId);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = ex.Message;
+        }
+        finally { _carregando = false; }
+    }
+
+    private Task SelecionarCaixaAsync()
+    {
+        _produtos = [];
+        _pesquisou = false;
+        _erro = null;
+        return _caixaId is Guid caixaId ? CarregarDadosCaixaAsync(caixaId) : Task.CompletedTask;
+    }
+
+    private async Task CarregarDadosCaixaAsync(Guid caixaId)
+    {
+        await CarregarCarrinhoAsync(caixaId);
+        try { _vendasSuspensas = await ApiPdv.ListarVendasSuspensasAsync(caixaId); }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        { _erro = ex.Message; }
+    }
+
+    private async Task CarregarCarrinhoAsync(Guid caixaId)
+    {
+        try { DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId)); }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        { _erro = ex.Message; }
+    }
+
+    private void DefinirCarrinho(PdvApiClient.CarrinhoDto carrinho)
+    {
+        _carrinho = carrinho;
+        _quantidades.Clear();
+        foreach (var item in carrinho.Itens.Where(x => !x.Removido)) _quantidades[item.ItemId] = item.Quantidade;
+    }
+
+    private string QuantidadeEditavel(PdvApiClient.ItemCarrinhoDto item)
+        => _quantidades.TryGetValue(item.ItemId, out var quantidade)
+            ? quantidade.ToString("0.######", CultureInfo.InvariantCulture)
+            : item.Quantidade.ToString("0.######", CultureInfo.InvariantCulture);
+
+    private string QuantidadeProduto(PdvApiClient.ProdutoDto produto)
+        => _quantidadesBusca.TryGetValue(produto.ProdutoId, out var quantidade)
+            ? quantidade.ToString("0.######", CultureInfo.InvariantCulture) : "1";
+
+    private static string PassoQuantidade(bool pesavel, int precisao)
+        => !pesavel || precisao <= 0 ? "1" : (1m / (decimal)Math.Pow(10, precisao)).ToString(CultureInfo.InvariantCulture);
+
+    private void AlterarQuantidadeProduto(Guid produtoId, object? valor)
+    {
+        var texto = Convert.ToString(valor, CultureInfo.InvariantCulture);
+        if (decimal.TryParse(texto, NumberStyles.Number, CultureInfo.InvariantCulture, out var quantidade))
+            _quantidadesBusca[produtoId] = quantidade;
+    }
+
+    private void AlterarQuantidadeEditavel(Guid itemId, object? valor)
+    {
+        var texto = Convert.ToString(valor, CultureInfo.InvariantCulture);
+        if (decimal.TryParse(texto, NumberStyles.Number, CultureInfo.InvariantCulture, out var quantidade))
+            _quantidades[itemId] = quantidade;
+    }
+
+    private async Task AtualizarQuantidadeAsync(PdvApiClient.ItemCarrinhoDto item)
+    {
+        if (_caixaId is not Guid caixaId || !_quantidades.TryGetValue(item.ItemId, out var quantidade)) return;
+        _erro = null;
+        _atualizando = true;
+        try { DefinirCarrinho(await ApiPdv.AtualizarQuantidadeAsync(caixaId, item.ItemId, quantidade)); }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        { _erro = ex.Message; }
+        finally { _atualizando = false; }
+    }
+
+    private void PrepararRemocao(PdvApiClient.ItemCarrinhoDto item)
+    {
+        _erro = null;
+        _itemRemocao = item;
+        _autorizadorLogin = "";
+        _autorizadorSenha = "";
+        _justificativaRemocao = "";
+    }
+
+    private void CancelarRemocao() => _itemRemocao = null;
+
+    private async Task ConfirmarRemocaoAsync()
+    {
+        if (_caixaId is not Guid caixaId || _itemRemocao is null) return;
+        _erro = null;
+        _removendo = true;
+        try
+        {
+            DefinirCarrinho(await ApiPdv.RemoverItemAsync(caixaId, _itemRemocao.ItemId,
+                _autorizadorLogin, _autorizadorSenha, _justificativaRemocao));
+            _itemRemocao = null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        { _erro = ex.Message; }
+        finally { _removendo = false; }
+    }
+
+    private async Task SuspenderVendaAsync()
+    {
+        if (_caixaId is not Guid caixaId || _carrinho.VendaId is null || _carrinho.Itens.All(x => x.Removido)) return;
+        _erro = null;
+        _suspendendo = true;
+        try
+        {
+            await ApiPdv.SuspenderVendaAsync(caixaId);
+            DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId));
+            _vendasSuspensas = await ApiPdv.ListarVendasSuspensasAsync(caixaId);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        { _erro = ex.Message; }
+        finally { _suspendendo = false; }
+    }
+
+    private void PrepararRetomada(PdvApiClient.VendaSuspensaDto venda)
+    {
+        _erro = null;
+        _vendaRetomada = venda;
+        _loginAutorizadorRetomada = "";
+        _senhaAutorizadorRetomada = "";
+    }
+
+    private void CancelarRetomada() => _vendaRetomada = null;
+
+    private async Task ConfirmarRetomadaAsync()
+    {
+        if (_caixaId is not Guid caixaId || _vendaRetomada is null) return;
+        _erro = null;
+        _retomando = true;
+        try
+        {
+            DefinirCarrinho(await ApiPdv.RetomarVendaAsync(caixaId, _vendaRetomada.VendaId,
+                _loginAutorizadorRetomada, _senhaAutorizadorRetomada));
+            _vendaRetomada = null;
+            _vendasSuspensas = await ApiPdv.ListarVendasSuspensasAsync(caixaId);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        { _erro = ex.Message; }
+        finally { _retomando = false; }
+    }
+
+    private async Task AdicionarAsync(PdvApiClient.ProdutoDto produto)
+    {
+        if (_caixaId is not Guid caixaId) return;
+        _erro = null;
+        _adicionando = true;
+        var quantidade = _quantidadesBusca.TryGetValue(produto.ProdutoId, out var informada) ? informada : 1m;
+        try { DefinirCarrinho(await ApiPdv.AdicionarItemAsync(caixaId, produto.ProdutoId, quantidade)); }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        { _erro = ex.Message; }
+        finally { _adicionando = false; }
+    }
+
+    private async Task BuscarAsync()
+    {
+        if (_caixaId is not Guid caixaId) return;
+        _erro = null;
+        _buscando = true;
+        _pesquisou = false;
+        try
+        {
+            _produtos = await ApiPdv.BuscarProdutosAsync(caixaId, _form.Busca.Trim());
+            foreach (var produto in _produtos) _quantidadesBusca.TryAdd(produto.ProdutoId, 1m);
+            _pesquisou = true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = ex.Message;
+        }
+        finally { _buscando = false; }
+    }
+
+    private static string FormatarMoeda(decimal? valor)
+        => valor?.ToString("C2", CulturaBrasileira) ?? "Sem preço";
+
+    private sealed class PesquisaForm
+    {
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Informe a descrição ou o código de barras.")]
+        [System.ComponentModel.DataAnnotations.StringLength(100)]
+        public string Busca { get; set; } = "";
+    }
+}

@@ -75,6 +75,9 @@ internal class ProdutoConfig : IEntityTypeConfiguration<Produto>
     {
         b.Property(x => x.Descricao).HasMaxLength(200).IsRequired();
         b.Property(x => x.UnidadeMedida).HasMaxLength(30).IsRequired();
+        b.Property(x => x.Pesavel).IsRequired();
+        b.Property(x => x.PrecisaoQuantidade).IsRequired();
+        b.Property(x => x.Cortesia).IsRequired();
         b.Property(x => x.Status).IsRequired();
         b.Property(x => x.UsoInterno).IsRequired();
         b.HasAlternateKey(x => new { x.EmpresaId, x.Id });
@@ -203,6 +206,111 @@ internal class SaldoEstoqueConfig : IEntityTypeConfiguration<SaldoEstoque>
         b.HasOne(x => x.Produto).WithMany()
             .HasForeignKey(x => new { x.EmpresaId, x.ProdutoId })
             .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+    }
+}
+
+internal class CondicaoComercialProdutoConfig : IEntityTypeConfiguration<CondicaoComercialProduto>
+{
+    public void Configure(EntityTypeBuilder<CondicaoComercialProduto> b)
+    {
+        b.Property(x => x.CustoMedio).HasPrecision(18, 2);
+        b.Property(x => x.UltimoCustoAquisicao).HasPrecision(18, 2);
+        b.Property(x => x.MarkupPercentual).HasPrecision(18, 4);
+        b.Property(x => x.PrecoVenda).HasPrecision(18, 2);
+        b.HasAlternateKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.ProdutoId }).IsUnique();
+        b.HasOne(x => x.Filial).WithMany()
+            .HasForeignKey(x => x.FilialId);
+        b.HasOne(x => x.Produto).WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.ProdutoId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+    }
+}
+
+internal class CaixaConfig : IEntityTypeConfiguration<Caixa>
+{
+    public void Configure(EntityTypeBuilder<Caixa> b)
+    {
+        b.Property(x => x.Codigo).HasMaxLength(30).IsRequired();
+        b.Property(x => x.Nome).HasMaxLength(100).IsRequired();
+        b.Property(x => x.Ativo).IsRequired();
+        b.HasAlternateKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.Codigo }).IsUnique();
+        b.HasOne<Filial>().WithMany().HasForeignKey(x => x.FilialId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+internal class OperacaoCaixaConfig : IEntityTypeConfiguration<OperacaoCaixa>
+{
+    public void Configure(EntityTypeBuilder<OperacaoCaixa> b)
+    {
+        b.HasAlternateKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.CaixaId })
+            .IsUnique()
+            .HasFilter("[EncerradoEmUtc] IS NULL");
+        b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.AbertoEmUtc });
+        b.HasOne<Caixa>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.CaixaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id })
+            .OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<Usuario>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.UsuarioAberturaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id })
+            .OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<Usuario>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.UsuarioEncerramentoId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id })
+            .OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+internal class VendaConfig : IEntityTypeConfiguration<Venda>
+{
+    public void Configure(EntityTypeBuilder<Venda> b)
+    {
+        b.Property(x => x.Status).IsRequired();
+        b.HasAlternateKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.OperacaoCaixaId })
+            .IsUnique().HasFilter("[Status] = 1");
+        b.HasIndex(x => new { x.EmpresaId, x.OperacaoCaixaId, x.Status });
+        b.HasOne<OperacaoCaixa>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.OperacaoCaixaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasOne<Usuario>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.OperadorId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+    }
+}
+
+internal class ItemVendaConfig : IEntityTypeConfiguration<ItemVenda>
+{
+    public void Configure(EntityTypeBuilder<ItemVenda> b)
+    {
+        b.Property(x => x.DescricaoProduto).HasMaxLength(200).IsRequired();
+        b.Property(x => x.UnidadeMedida).HasMaxLength(30).IsRequired();
+        b.Property(x => x.Pesavel).IsRequired();
+        b.Property(x => x.PrecisaoQuantidade).IsRequired();
+        b.Property(x => x.Cortesia).IsRequired();
+        b.Property(x => x.Quantidade).HasPrecision(18, 6);
+        b.Property(x => x.PrecoUnitario).HasPrecision(18, 2);
+        b.Property(x => x.Subtotal).HasPrecision(18, 2);
+        b.Property(x => x.Removido).IsRequired();
+        b.Property(x => x.JustificativaRemocao).HasMaxLength(500);
+        b.HasAlternateKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.VendaId });
+        b.HasOne<Venda>().WithMany(x => x.Itens)
+            .HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.VendaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasOne<Produto>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.ProdutoId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+        b.HasOne<Usuario>().WithMany().HasForeignKey(x => new { x.EmpresaId, x.RemovidoPorId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<Usuario>().WithMany().HasForeignKey(x => new { x.EmpresaId, x.AutorizadorId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<AutorizacaoOperacao>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.AutorizacaoOperacaoId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id }).OnDelete(DeleteBehavior.Restrict);
     }
 }
 

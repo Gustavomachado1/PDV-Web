@@ -233,6 +233,9 @@ public static class CatalogoEndpoints
                 x.Subcategoria.Categoria!.Nome,
                 x.Subcategoria.Categoria.Departamento!.Nome,
                 x.UnidadeMedida,
+                x.Pesavel,
+                x.PrecisaoQuantidade,
+                x.Cortesia,
                 x.Status,
                 x.UsoInterno,
                 x.CodigosBarras.Where(c => c.Ativo).OrderBy(c => c.Codigo).Select(c => c.Codigo).ToArray())));
@@ -258,6 +261,9 @@ public static class CatalogoEndpoints
                 Descricao = dados.Descricao!.Trim(),
                 SubcategoriaId = dados.SubcategoriaId,
                 UnidadeMedida = dados.UnidadeMedida!.Trim(),
+                Pesavel = dados.Pesavel,
+                PrecisaoQuantidade = dados.PrecisaoQuantidade,
+                Cortesia = dados.Cortesia,
                 Status = dados.Status,
                 UsoInterno = dados.UsoInterno,
                 CodigosBarras = codigos.Select(c => new CodigoBarrasProduto { Codigo = c }).ToArray()
@@ -295,6 +301,9 @@ public static class CatalogoEndpoints
             produto.Descricao = dados.Descricao!.Trim();
             produto.SubcategoriaId = dados.SubcategoriaId;
             produto.UnidadeMedida = dados.UnidadeMedida!;
+            produto.Pesavel = dados.Pesavel;
+            produto.PrecisaoQuantidade = dados.PrecisaoQuantidade;
+            produto.Cortesia = dados.Cortesia;
             produto.Status = dados.Status;
             produto.UsoInterno = dados.UsoInterno;
             var codigosSolicitados = new HashSet<string>(codigos, StringComparer.OrdinalIgnoreCase);
@@ -332,6 +341,8 @@ public static class CatalogoEndpoints
             return Erro("subcategoriaId", "Selecione uma subcategoria.");
         if (validarUnidadeMedida && !UnidadesMedidaProduto.EhValida(request.UnidadeMedida))
             return Erro("unidadeMedida", "Selecione uma unidade de medida válida.");
+        if (request.PrecisaoQuantidade is < 0 or > 6)
+            return Erro("precisaoQuantidade", "A precisao da quantidade deve estar entre zero e seis casas decimais.");
         if (!Enum.IsDefined(request.Status))
             return Erro("status", "Selecione uma situação válida.");
 
@@ -367,6 +378,9 @@ public static class CatalogoEndpoints
             produto.Subcategoria.Categoria!.Nome,
             produto.Subcategoria.Categoria.Departamento!.Nome,
             produto.UnidadeMedida,
+            produto.Pesavel,
+            produto.PrecisaoQuantidade,
+            produto.Cortesia,
             produto.Status,
             produto.UsoInterno,
             produto.CodigosBarras.Where(c => c.Ativo).OrderBy(c => c.Codigo).Select(c => c.Codigo).ToArray());
@@ -415,6 +429,9 @@ public static class CatalogoEndpoints
         string? Descricao,
         Guid SubcategoriaId,
         string? UnidadeMedida,
+        bool Pesavel,
+        int PrecisaoQuantidade,
+        bool Cortesia,
         string?[]? CodigosBarras,
         StatusProduto Status,
         bool UsoInterno);
@@ -426,6 +443,9 @@ public static class CatalogoEndpoints
         string CategoriaNome,
         string DepartamentoNome,
         string UnidadeMedida,
+        bool Pesavel,
+        int PrecisaoQuantidade,
+        bool Cortesia,
         StatusProduto Status,
         bool UsoInterno,
         string[] CodigosBarras);

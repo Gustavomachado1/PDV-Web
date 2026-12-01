@@ -209,6 +209,10 @@ public sealed class ProvisionamentoInicialService(
             new Permissao { Codigo = "catalogo.gerenciar", Descricao = "Gerenciar catálogo de produtos" },
             new Permissao { Codigo = "usuarios.gerenciar", Descricao = "Gerenciar usuários" },
             new Permissao { Codigo = "venda.cancelar", Descricao = "Cancelar vendas" },
+            new Permissao { Codigo = "venda.item.remover", Descricao = "Remover itens de vendas em andamento" },
+            new Permissao { Codigo = "venda.suspender", Descricao = "Suspender vendas próprias" },
+            new Permissao { Codigo = "venda.retomar", Descricao = "Retomar vendas próprias" },
+            new Permissao { Codigo = "venda.suspensa.consultar", Descricao = "Consultar vendas suspensas próprias" },
             new Permissao { Codigo = "estoque.consultar", Descricao = "Consultar estoque e movimentações" },
             new Permissao { Codigo = "estoque.configurar", Descricao = "Configurar estoque por filial" },
             new Permissao { Codigo = "estoque.negativo.configurar", Descricao = "Configurar a regra de estoque negativo" },
@@ -216,7 +220,10 @@ public sealed class ProvisionamentoInicialService(
             new Permissao { Codigo = "estoque.movimentar.solicitar", Descricao = "Solicitar movimentação manual de estoque" },
             new Permissao { Codigo = "estoque.movimento.entrada.autorizar", Descricao = "Autorizar entradas manuais de estoque" },
             new Permissao { Codigo = "estoque.movimento.saida.autorizar", Descricao = "Autorizar saídas manuais de estoque" },
-            new Permissao { Codigo = "estoque.inventario.gerenciar", Descricao = "Realizar e concluir inventários" }
+            new Permissao { Codigo = "estoque.inventario.gerenciar", Descricao = "Realizar e concluir inventários" },
+            new Permissao { Codigo = "caixa.consultar", Descricao = "Consultar caixas e operações" },
+            new Permissao { Codigo = "caixa.configurar", Descricao = "Configurar caixas por filial" },
+            new Permissao { Codigo = "caixa.abrir", Descricao = "Abrir caixas" }
         };
         var perfis = new[]
         {
@@ -227,6 +234,7 @@ public sealed class ProvisionamentoInicialService(
         };
         var administrador = perfis.Single(perfil => perfil.Tipo == TipoPerfil.Administrador);
         var gerente = perfis.Single(perfil => perfil.Tipo == TipoPerfil.Gerente);
+        var operador = perfis.Single(perfil => perfil.Tipo == TipoPerfil.Operador);
         var estoquista = perfis.Single(perfil => perfil.Tipo == TipoPerfil.Estoquista);
         var usuario = new Usuario
         {
@@ -257,6 +265,11 @@ public sealed class ProvisionamentoInicialService(
             "estoque.configurar" or
             "estoque.movimentar.solicitar" or
             "estoque.inventario.gerenciar");
+        var permissoesGerenteCaixa = permissoes.Where(x => x.Codigo is
+            "caixa.consultar" or "caixa.configurar" or "caixa.abrir" or "venda.item.remover" or
+            "venda.suspender" or "venda.retomar" or "venda.suspensa.consultar");
+        var permissoesOperadorCaixa = permissoes.Where(x => x.Codigo is
+            "caixa.consultar" or "caixa.abrir" or "venda.suspender" or "venda.retomar" or "venda.suspensa.consultar");
         db.PerfisPermissoes.AddRange(
             permissoes.Select(permissao => new PerfilPermissao
             {
@@ -274,6 +287,18 @@ public sealed class ProvisionamentoInicialService(
             {
                 EmpresaId = empresa.Id,
                 PerfilId = estoquista.Id,
+                PermissaoId = permissao.Id
+            }))
+            .Concat(permissoesGerenteCaixa.Select(permissao => new PerfilPermissao
+            {
+                EmpresaId = empresa.Id,
+                PerfilId = gerente.Id,
+                PermissaoId = permissao.Id
+            }))
+            .Concat(permissoesOperadorCaixa.Select(permissao => new PerfilPermissao
+            {
+                EmpresaId = empresa.Id,
+                PerfilId = operador.Id,
                 PermissaoId = permissao.Id
             })));
         db.Usuarios.Add(usuario);

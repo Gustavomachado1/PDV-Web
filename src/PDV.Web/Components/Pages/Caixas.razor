@@ -1,0 +1,187 @@
+@page "/caixas"
+@attribute [Authorize]
+@using PDV.Web.Autenticacao
+@inject CaixaApiClient ApiCaixas
+
+<PageTitle>Caixas | PDV Web</PageTitle>
+
+<h1>Caixas</h1>
+<p class="text-muted">Cadastre os caixas da filial e registre sua abertura com o operador responsável.</p>
+
+@if (!string.IsNullOrWhiteSpace(_erro))
+{
+    <div class="alert alert-danger" role="alert">@_erro</div>
+}
+@if (!string.IsNullOrWhiteSpace(_sucesso))
+{
+    <div class="alert alert-success" role="status">@_sucesso</div>
+}
+@if (_carregando)
+{
+    <p role="status">Carregando caixas...</p>
+}
+else if (_filiais.Count == 0)
+{
+    <p class="text-muted">Não há filiais disponíveis para este usuário.</p>
+}
+else
+{
+    <div class="mb-4" style="max-width: 28rem">
+        <label class="form-label" for="caixa-filial">Filial</label>
+        <InputSelect id="caixa-filial" class="form-select" @bind-Value="_filialId" @bind-Value:after="SelecionarFilialAsync">
+            @foreach (var filial in _filiais)
+            {
+                <option value="@filial.Id">@filial.Codigo — @filial.Nome</option>
+            }
+        </InputSelect>
+    </div>
+
+    @if (_filialId is Guid)
+    {
+        @if (_podeConfigurar)
+        {
+            <section class="card mb-4">
+                <div class="card-body">
+                    <h2 class="h5">Cadastrar caixa</h2>
+                    <EditForm Model="_form" OnValidSubmit="CriarAsync">
+                        <DataAnnotationsValidator />
+                        <div class="row g-3 align-items-end">
+                            <div class="col-md-3">
+                                <label class="form-label" for="caixa-codigo">Código</label>
+                                <InputText id="caixa-codigo" class="form-control" @bind-Value="_form.Codigo" />
+                                <ValidationMessage For="() => _form.Codigo" />
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="caixa-nome">Nome</label>
+                                <InputText id="caixa-nome" class="form-control" @bind-Value="_form.Nome" />
+                                <ValidationMessage For="() => _form.Nome" />
+                            </div>
+                            <div class="col-md-3">
+                                <button class="btn btn-primary" type="submit" disabled="@_salvando">Cadastrar caixa</button>
+                            </div>
+                        </div>
+                    </EditForm>
+                </div>
+            </section>
+        }
+
+        @if (_caixas.Count == 0)
+        {
+            <p class="text-muted">Nenhum caixa cadastrado nesta filial.</p>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead><tr><th>Código</th><th>Caixa</th><th>Situação</th><th>Operador</th><th>Aberto em</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var caixa in _caixas)
+                        {
+                            <tr @key="caixa.Id">
+                                <td>@caixa.Codigo</td>
+                                <td>@caixa.Nome</td>
+                                <td>@(caixa.Aberto ? "Aberto" : "Fechado")</td>
+                                <td>@(caixa.OperadorNome ?? "—")</td>
+                                <td>@(caixa.AbertoEmUtc?.ToLocalTime().ToString("g") ?? "—")</td>
+                                <td>
+                                    @if (!caixa.Aberto && _podeAbrir)
+                                    {
+                                        <button class="btn btn-sm btn-success" type="button" disabled="@_salvando"
+                                            @onclick="() => AbrirAsync(caixa)">Abrir caixa</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+}
+
+@code {
+    private IReadOnlyList<CaixaApiClient.FilialDto> _filiais = [];
+    private IReadOnlyList<CaixaApiClient.CaixaDto> _caixas = [];
+    private Guid? _filialId;
+    private bool _podeAbrir;
+    private bool _podeConfigurar;
+    private bool _carregando = true;
+    private bool _salvando;
+    private string? _erro;
+    private string? _sucesso;
+    private CaixaForm _form = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _filiais = await ApiCaixas.ListarFiliaisAsync();
+            _filialId = _filiais.FirstOrDefault()?.Id;
+            await CarregarSelecionadaAsync();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = ex.Message;
+        }
+        finally { _carregando = false; }
+    }
+
+    private async Task SelecionarFilialAsync()
+    {
+        _erro = _sucesso = null;
+        _carregando = true;
+        try { await CarregarSelecionadaAsync(); }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = ex.Message; }
+        finally { _carregando = false; }
+    }
+
+    private async Task CarregarSelecionadaAsync()
+    {
+        var filial = _filiais.FirstOrDefault(x => x.Id == _filialId);
+        _podeAbrir = filial?.PodeAbrir ?? false;
+        _podeConfigurar = filial?.PodeConfigurar ?? false;
+        _caixas = _filialId is Guid id ? await ApiCaixas.ListarAsync(id) : [];
+    }
+
+    private async Task CriarAsync()
+    {
+        if (_filialId is not Guid filialId) return;
+        await ExecutarAsync(async () =>
+        {
+            await ApiCaixas.CriarAsync(filialId,
+                new CaixaApiClient.CriarCaixaRequest(_form.Codigo.Trim(), _form.Nome.Trim()));
+            _form = new CaixaForm();
+            _sucesso = "Caixa cadastrado.";
+            await CarregarSelecionadaAsync();
+        });
+    }
+
+    private Task AbrirAsync(CaixaApiClient.CaixaDto caixa)
+        => ExecutarAsync(async () =>
+        {
+            if (_filialId is not Guid filialId) return;
+            await ApiCaixas.AbrirAsync(filialId, caixa.Id);
+            _sucesso = $"Caixa {caixa.Codigo} aberto.";
+            await CarregarSelecionadaAsync();
+        });
+
+    private async Task ExecutarAsync(Func<Task> acao)
+    {
+        _erro = _sucesso = null;
+        _salvando = true;
+        try { await acao(); }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = ex.Message; }
+        finally { _salvando = false; }
+    }
+
+    private sealed class CaixaForm
+    {
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Informe o código do caixa.")]
+        [System.ComponentModel.DataAnnotations.StringLength(30)]
+        public string Codigo { get; set; } = "";
+
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Informe o nome do caixa.")]
+        [System.ComponentModel.DataAnnotations.StringLength(100)]
+        public string Nome { get; set; } = "";
+    }
+}

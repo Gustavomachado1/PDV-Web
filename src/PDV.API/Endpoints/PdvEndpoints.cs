@@ -1,0 +1,65 @@
+using PDV.API.Servicos;
+
+namespace PDV.API.Endpoints;
+
+public static class PdvEndpoints
+{
+    public static IEndpointRouteBuilder MapPdvEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        var grupo = endpoints.MapGroup("/api/pdv").RequireAuthorization();
+        grupo.MapGet("/minhas-operacoes-abertas", async (PdvService pdv, CancellationToken ct) =>
+            await ExecutarAsync(async () => Results.Ok(await pdv.ListarMinhasOperacoesAbertasAsync(ct))));
+        grupo.MapGet("/caixas/{caixaId:guid}/produtos", async (
+            Guid caixaId, string? busca, PdvService pdv, CancellationToken ct) =>
+            await ExecutarAsync(async () => Results.Ok(await pdv.BuscarProdutosAsync(caixaId, busca, ct))));
+        grupo.MapGet("/caixas/{caixaId:guid}/carrinho", async (
+            Guid caixaId, PdvService pdv, CancellationToken ct) =>
+            await ExecutarAsync(async () => Results.Ok(await pdv.ObterCarrinhoAsync(caixaId, ct))));
+        grupo.MapPost("/caixas/{caixaId:guid}/carrinho/itens", async (
+            Guid caixaId, AdicionarItemPdvRequest request, PdvService pdv, CancellationToken ct) =>
+            await ExecutarAsync(async () => Results.Ok(await pdv.AdicionarItemAsync(caixaId, request, ct))));
+        grupo.MapPut("/caixas/{caixaId:guid}/carrinho/itens/{itemId:guid}", async (
+            Guid caixaId, Guid itemId, AtualizarQuantidadePdvRequest request,
+            PdvService pdv, CancellationToken ct) =>
+            await ExecutarAsync(async () => Results.Ok(
+                await pdv.AtualizarQuantidadeAsync(caixaId, itemId, request, ct))));
+        grupo.MapPost("/caixas/{caixaId:guid}/carrinho/itens/{itemId:guid}/remover", async (
+            Guid caixaId, Guid itemId, RemoverItemPdvRequest request,
+            PdvService pdv, CancellationToken ct) =>
+            await ExecutarAsync(async () => Results.Ok(
+                await pdv.RemoverItemAsync(caixaId, itemId, request, ct))));
+        grupo.MapPost("/caixas/{caixaId:guid}/carrinho/suspender", async (
+            Guid caixaId, PdvService pdv, CancellationToken ct) =>
+            await ExecutarAsync(async () =>
+            {
+                await pdv.SuspenderVendaAsync(caixaId, ct);
+                return Results.Ok(true);
+            }));
+        grupo.MapGet("/caixas/{caixaId:guid}/vendas-suspensas", async (
+            Guid caixaId, PdvService pdv, CancellationToken ct) =>
+            await ExecutarAsync(async () =>
+                Results.Ok(await pdv.ListarVendasSuspensasAsync(caixaId, ct))));
+        grupo.MapPost("/caixas/{caixaId:guid}/vendas-suspensas/{vendaId:guid}/retomar", async (
+            Guid caixaId, Guid vendaId, RetomarVendaPdvRequest request, PdvService pdv, CancellationToken ct) =>
+            await ExecutarAsync(async () =>
+                Results.Ok(await pdv.RetomarVendaAsync(caixaId, vendaId, request, ct))));
+        return endpoints;
+    }
+
+    private static async Task<IResult> ExecutarAsync(Func<Task<IResult>> acao)
+    {
+        try { return await acao(); }
+        catch (PdvException ex)
+        {
+            return ex.StatusCode switch
+            {
+                400 => Results.ValidationProblem(new Dictionary<string, string[]> { [ex.Campo] = [ex.Message] }),
+                401 => Results.Unauthorized(),
+                403 => Results.Forbid(),
+                404 => Results.NotFound(new { detail = ex.Message }),
+                409 => Results.Conflict(new { detail = ex.Message }),
+                _ => Results.Problem(statusCode: ex.StatusCode)
+            };
+        }
+    }
+}

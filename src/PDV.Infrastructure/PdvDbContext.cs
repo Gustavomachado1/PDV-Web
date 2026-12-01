@@ -22,6 +22,11 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options, IUsuarioAtual 
     public DbSet<MovimentoEstoque> MovimentosEstoque => Set<MovimentoEstoque>();
     public DbSet<InventarioEstoque> InventariosEstoque => Set<InventarioEstoque>();
     public DbSet<ItemInventarioEstoque> ItensInventarioEstoque => Set<ItemInventarioEstoque>();
+    public DbSet<CondicaoComercialProduto> CondicoesComerciaisProdutos => Set<CondicaoComercialProduto>();
+    public DbSet<Caixa> Caixas => Set<Caixa>();
+    public DbSet<OperacaoCaixa> OperacoesCaixa => Set<OperacaoCaixa>();
+    public DbSet<Venda> Vendas => Set<Venda>();
+    public DbSet<ItemVenda> ItensVenda => Set<ItemVenda>();
     public DbSet<Perfil> Perfis => Set<Perfil>();
     public DbSet<Permissao> Permissoes => Set<Permissao>();
     public DbSet<PerfilPermissao> PerfisPermissoes => Set<PerfilPermissao>();
