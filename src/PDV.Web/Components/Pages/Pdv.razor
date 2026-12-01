@@ -188,6 +188,27 @@ else
             </div>
         </section>
 
+        @if (_vendasRecentes.Count > 0)
+        {
+            <section class="card mb-4"><div class="card-body">
+                <h2 class="h5">Vendas recentes deste caixa</h2>
+                <div class="table-responsive"><table class="table table-sm align-middle">
+                    <thead><tr><th>Data</th><th>Situação</th><th>Quantidade</th><th>Total</th><th>Justificativa</th><th></th></tr></thead>
+                    <tbody>@foreach (var venda in _vendasRecentes)
+                    {
+                        <tr @key="venda.VendaId">
+                            <td>@(venda.OperadaEmUtc?.ToLocalTime().ToString("g", CulturaBrasileira) ?? "—")</td>
+                            <td>@NomeStatusVenda(venda.Status)</td>
+                            <td>@venda.QuantidadeItens.ToString("0.######", CulturaBrasileira)</td>
+                            <td>@FormatarMoeda(venda.Total)</td>
+                            <td>@venda.JustificativaCancelamento</td>
+                            <td>@if (venda.PodeCancelar) { <button class="btn btn-sm btn-outline-danger" @onclick="() => PrepararCancelamentoFinalizada(venda.VendaId)">Cancelar / estornar</button> }</td>
+                        </tr>
+                    }</tbody>
+                </table></div>
+            </div></section>
+        }
+
         @if (_vendaRetomada is not null)
         {
             <section class="card border-primary mb-4">
@@ -240,7 +261,7 @@ else
             <section class="card border-danger mb-4" aria-labelledby="cancelamento-titulo">
                 <div class="card-body">
                     <h2 id="cancelamento-titulo" class="h5">Cancelar @_vendaCancelamentoDescricao</h2>
-                    <p>O registro será preservado para auditoria. Este fluxo não cancela vendas finalizadas.</p>
+                    <p>O registro será preservado para auditoria. Vendas finalizadas também terão os pagamentos estornados e os itens devolvidos ao estoque.</p>
                     <label class="form-label" for="pdv-cancelamento-justificativa">Justificativa obrigatória</label>
                     <InputText id="pdv-cancelamento-justificativa" class="form-control mb-3" maxlength="500" @bind-Value="_justificativaCancelamento" />
                     <button class="btn btn-danger me-2" @onclick="() => ConfirmarCancelamentoAsync(vendaParaCancelar)" disabled="@_cancelando">@(_cancelando ? "Cancelando..." : "Confirmar cancelamento")</button>
@@ -314,6 +335,7 @@ else
     private IReadOnlyList<PdvApiClient.ProdutoDto> _produtos = [];
     private PdvApiClient.CarrinhoDto _carrinho = new(null, [], 0m);
     private IReadOnlyList<PdvApiClient.VendaSuspensaDto> _vendasSuspensas = [];
+    private IReadOnlyList<PdvApiClient.VendaRecenteDto> _vendasRecentes = [];
     private Guid? _caixaId;
     private bool _carregando = true;
     private bool _buscando;
@@ -355,6 +377,7 @@ else
             {
                 DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId));
                 _vendasSuspensas = await ApiPdv.ListarVendasSuspensasAsync(caixaId);
+                _vendasRecentes = await ApiPdv.ListarVendasRecentesAsync(caixaId);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
@@ -383,7 +406,11 @@ else
     private async Task CarregarDadosCaixaAsync(Guid caixaId)
     {
         await CarregarCarrinhoAsync(caixaId);
-        try { _vendasSuspensas = await ApiPdv.ListarVendasSuspensasAsync(caixaId); }
+        try
+        {
+            _vendasSuspensas = await ApiPdv.ListarVendasSuspensasAsync(caixaId);
+            _vendasRecentes = await ApiPdv.ListarVendasRecentesAsync(caixaId);
+        }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
         { _erro = ex.Message; }
     }
@@ -502,6 +529,7 @@ else
                 new PdvApiClient.PagamentoRequest(p.Forma, p.Valor, p.ValorRecebido)).ToArray());
             _comprovante = resposta;
             DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId));
+            _vendasRecentes = await ApiPdv.ListarVendasRecentesAsync(caixaId);
             _pagamentos.Clear(); _pagamentos.Add(new PagamentoEditavel { Forma = 1 });
             _pagamentoAlterado = false;
         }
@@ -533,6 +561,7 @@ else
 
     private void PrepararCancelamentoAtiva(Guid vendaId) => PrepararCancelamento(vendaId, "venda em andamento");
     private void PrepararCancelamentoSuspensa(Guid vendaId) => PrepararCancelamento(vendaId, "venda suspensa");
+    private void PrepararCancelamentoFinalizada(Guid vendaId) => PrepararCancelamento(vendaId, "venda finalizada");
 
     private void CancelarConfirmacaoCancelamento() => _vendaCancelamentoId = null;
 
@@ -550,6 +579,7 @@ else
             _vendaCancelamentoId = null;
             DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId));
             _vendasSuspensas = await ApiPdv.ListarVendasSuspensasAsync(caixaId);
+            _vendasRecentes = await ApiPdv.ListarVendasRecentesAsync(caixaId);
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
         { _erro = ex.Message; }
@@ -608,6 +638,11 @@ else
 
     private static string FormatarMoeda(decimal? valor)
         => valor?.ToString("C2", CulturaBrasileira) ?? "Sem preço";
+
+    private static string NomeStatusVenda(int status) => status switch
+    {
+        3 => "Finalizada", 4 => "Cancelada / estornada", _ => "Outro"
+    };
 
     private sealed class PesquisaForm
     {

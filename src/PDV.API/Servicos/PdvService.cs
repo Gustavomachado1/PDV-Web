@@ -45,15 +45,60 @@ public sealed class PdvService(
             ?? throw PdvException.NaoEncontrado("A venda aberta não foi encontrada para este caixa.");
         if (!await db.UsuariosFiliais.AnyAsync(x => x.UsuarioId == usuarioId && x.FilialId == venda.FilialId, ct))
             throw PdvException.NaoEncontrado("O caixa não está disponível para este usuário.");
-        if (venda.Status is not (StatusVenda.EmAndamento or StatusVenda.Suspensa))
+        var estornada = venda.Status == StatusVenda.Finalizada;
+        if (estornada)
+        {
+            if (request?.ConfirmouEstornoFinanceiro != true)
+                throw PdvException.Validacao("Confirme que realizou a devolução do dinheiro e os estornos externos aplicáveis.", "confirmouEstornoFinanceiro");
+            var operacao = await db.OperacoesCaixa.AsNoTracking()
+                .SingleAsync(x => x.Id == venda.OperacaoCaixaId, ct);
+            if (operacao.EncerradoEmUtc is not null)
+                throw PdvException.Conflito("Venda finalizada só pode ser estornada enquanto o caixa original estiver aberto.");
+            var pagamentosOriginais = await db.PagamentosVenda
+                .Where(x => x.VendaId == venda.Id && !x.Estorno).ToListAsync(ct);
+            if (pagamentosOriginais.Count == 0)
+                throw PdvException.Conflito("A venda não possui pagamentos registrados para estornar.");
+            var itensEstorno = await db.ItensVenda.Where(x => x.VendaId == venda.Id && !x.Removido).ToListAsync(ct);
+            var quantidades = itensEstorno.GroupBy(x => x.ProdutoId)
+                .Select(g => new { ProdutoId = g.Key, Quantidade = g.Sum(i => i.Quantidade) }).ToList();
+            var saldos = await db.SaldosEstoque.Where(x => x.FilialId == venda.FilialId &&
+                quantidades.Select(q => q.ProdutoId).Contains(x.ProdutoId)).ToDictionaryAsync(x => x.ProdutoId, ct);
+            foreach (var grupo in quantidades)
+                if (!saldos.ContainsKey(grupo.ProdutoId))
+                    throw PdvException.Conflito("Configure o saldo de estoque do produto na filial antes de estornar a venda.");
+
+            foreach (var pagamento in pagamentosOriginais)
+                db.PagamentosVenda.Add(new PagamentoVenda
+                {
+                    EmpresaId = venda.EmpresaId, FilialId = venda.FilialId, VendaId = venda.Id,
+                    Forma = pagamento.Forma, Valor = pagamento.Valor, Estorno = true
+                });
+            foreach (var grupo in quantidades)
+            {
+                var saldo = saldos[grupo.ProdutoId];
+                var anterior = saldo.Quantidade;
+                saldo.Quantidade += grupo.Quantidade;
+                db.MovimentosEstoque.Add(new MovimentoEstoque
+                {
+                    EmpresaId = venda.EmpresaId, FilialId = venda.FilialId, ProdutoId = grupo.ProdutoId,
+                    SolicitanteId = usuarioId, Tipo = TipoMovimentoEstoque.EstornoVenda,
+                    Situacao = SituacaoMovimentoEstoque.Concluido, Quantidade = grupo.Quantidade,
+                    SaldoAnterior = anterior, SaldoResultante = saldo.Quantidade,
+                    Justificativa = $"Estorno da venda {venda.Id}: {justificativa}",
+                    SolicitadoEmUtc = DateTime.UtcNow, ConcluidoEmUtc = DateTime.UtcNow
+                });
+            }
+        }
+        if (!estornada && venda.Status is not (StatusVenda.EmAndamento or StatusVenda.Suspensa))
             throw PdvException.Conflito("Este fluxo cancela somente vendas em andamento ou suspensas. Vendas finalizadas exigem devolução e estorno.");
         venda.Status = StatusVenda.Cancelada;
         venda.CanceladaEmUtc = DateTime.UtcNow;
         venda.CanceladaPorId = usuarioId;
         venda.JustificativaCancelamento = justificativa;
+        venda.EstornoFinanceiroConfirmado = estornada;
         await db.SaveChangesAsync(ct);
         await transacao.CommitAsync(ct);
-        return new VendaCanceladaPdvDto(venda.Id, venda.Status, venda.CanceladaEmUtc.Value, justificativa);
+        return new VendaCanceladaPdvDto(venda.Id, venda.Status, venda.CanceladaEmUtc.Value, justificativa, estornada);
     }
 
     public async Task<IReadOnlyList<ProdutoConsultaPdvDto>> BuscarProdutosAsync(
@@ -467,6 +512,31 @@ public sealed class PdvService(
             v.SuspensaEmUtc, itens[v.Id].Itens, itens[v.Id].Total)).ToArray();
     }
 
+    public async Task<IReadOnlyList<VendaRecentePdvDto>> ListarVendasRecentesAsync(Guid caixaId, CancellationToken ct)
+    {
+        var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        var podeCancelar = await autorizacao.TemPermissaoAsync(usuarioId, "venda.cancelar", ct);
+        var vendas = await db.Vendas.AsNoTracking()
+            .Where(x => x.OperacaoCaixaId == operacao.Id &&
+                (x.Status == StatusVenda.Finalizada || x.Status == StatusVenda.Cancelada))
+            .OrderByDescending(x => x.FinalizadaEmUtc ?? x.CanceladaEmUtc ?? x.IniciadaEmUtc)
+            .Take(50)
+            .Select(x => new { x.Id, x.Status, x.FinalizadaEmUtc, x.CanceladaEmUtc, x.JustificativaCancelamento })
+            .ToListAsync(ct);
+        if (vendas.Count == 0) return [];
+        var ids = vendas.Select(x => x.Id).ToArray();
+        var itens = await db.ItensVenda.AsNoTracking().Where(x => ids.Contains(x.VendaId) && !x.Removido)
+            .GroupBy(x => x.VendaId).Select(g => new { VendaId = g.Key, Quantidade = g.Sum(x => x.Quantidade) })
+            .ToDictionaryAsync(x => x.VendaId, ct);
+        var totais = await db.PagamentosVenda.AsNoTracking().Where(x => ids.Contains(x.VendaId) && !x.Estorno)
+            .GroupBy(x => x.VendaId).Select(g => new { VendaId = g.Key, Total = g.Sum(x => x.Valor) })
+            .ToDictionaryAsync(x => x.VendaId, ct);
+        return vendas.Select(x => new VendaRecentePdvDto(x.Id, x.Status,
+            x.FinalizadaEmUtc ?? x.CanceladaEmUtc, totais.GetValueOrDefault(x.Id)?.Total ?? 0m,
+            itens.GetValueOrDefault(x.Id)?.Quantidade ?? 0m,
+            x.Status == StatusVenda.Finalizada && podeCancelar, x.JustificativaCancelamento)).ToArray();
+    }
+
     public async Task<CarrinhoPdvDto> RetomarVendaAsync(
         Guid caixaId, Guid vendaId, RetomarVendaPdvRequest? request, CancellationToken ct)
     {
@@ -610,9 +680,12 @@ public sealed record RemoverItemPdvRequest(
     bool Confirmado, string? Login, string? Senha, string? Justificativa);
 public sealed record VendaSuspensaPdvDto(
     Guid VendaId, DateTime IniciadaEmUtc, DateTime? SuspensaEmUtc, int QuantidadeItens, decimal Total);
+public sealed record VendaRecentePdvDto(Guid VendaId, StatusVenda Status, DateTime? OperadaEmUtc,
+    decimal Total, decimal QuantidadeItens, bool PodeCancelar, string? JustificativaCancelamento);
 public sealed record RetomarVendaPdvRequest(string? Login, string? Senha);
-public sealed record CancelarVendaPdvRequest(string? Justificativa);
-public sealed record VendaCanceladaPdvDto(Guid VendaId, StatusVenda Status, DateTime CanceladaEmUtc, string Justificativa);
+public sealed record CancelarVendaPdvRequest(string? Justificativa, bool ConfirmouEstornoFinanceiro = false);
+public sealed record VendaCanceladaPdvDto(Guid VendaId, StatusVenda Status, DateTime CanceladaEmUtc,
+    string Justificativa, bool Estornada = false);
 public sealed record PagamentoPdvRequest(FormaPagamento Forma, decimal Valor, decimal? ValorRecebido);
 public sealed record FinalizarVendaPdvRequest(IReadOnlyList<PagamentoPdvRequest> Pagamentos);
 public sealed record ItemComprovantePdvDto(string Descricao, string UnidadeMedida,

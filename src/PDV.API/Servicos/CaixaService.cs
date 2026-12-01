@@ -250,13 +250,15 @@ public sealed class CaixaService(
             throw CaixaException.Conflito("Finalize, cancele ou retome as vendas pendentes antes de fechar o caixa.");
 
         var vendasFinalizadas = await db.Vendas.AsNoTracking()
-            .Where(x => x.OperacaoCaixaId == operacao.Id && x.Status == StatusVenda.Finalizada)
+            .Where(x => x.OperacaoCaixaId == operacao.Id &&
+                (x.Status == StatusVenda.Finalizada || x.Status == StatusVenda.Cancelada))
             .Select(x => x.Id).ToListAsync(ct);
         var pagamentos = await db.PagamentosVenda.AsNoTracking()
             .Where(x => vendasFinalizadas.Contains(x.VendaId)).ToListAsync(ct);
         var movimentos = await db.MovimentacoesCaixa.AsNoTracking()
             .Where(x => x.OperacaoCaixaId == operacao.Id).ToListAsync(ct);
-        decimal Total(FormaPagamento forma) => pagamentos.Where(x => x.Forma == forma).Sum(x => x.Valor);
+        decimal Total(FormaPagamento forma) => pagamentos.Where(x => x.Forma == forma)
+            .Sum(x => x.Estorno ? -x.Valor : x.Valor);
         var dinheiroEsperado = operacao.ValorInicial + Total(FormaPagamento.Dinheiro) +
             movimentos.Where(x => x.Tipo == TipoMovimentacaoCaixa.Suprimento).Sum(x => x.Valor) -
             movimentos.Where(x => x.Tipo == TipoMovimentacaoCaixa.Sangria).Sum(x => x.Valor);

@@ -306,6 +306,7 @@ internal class VendaConfig : IEntityTypeConfiguration<Venda>
     public void Configure(EntityTypeBuilder<Venda> b)
     {
         b.Property(x => x.Status).IsRequired();
+        b.Property(x => x.EstornoFinanceiroConfirmado).IsRequired();
         b.Property(x => x.JustificativaCancelamento).HasMaxLength(500);
         b.HasAlternateKey(x => new { x.EmpresaId, x.FilialId, x.Id });
         b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.OperacaoCaixaId })
@@ -361,6 +362,7 @@ internal class PagamentoVendaConfig : IEntityTypeConfiguration<PagamentoVenda>
     public void Configure(EntityTypeBuilder<PagamentoVenda> b)
     {
         b.Property(x => x.Forma).IsRequired();
+        b.Property(x => x.Estorno).IsRequired();
         b.Property(x => x.Valor).HasPrecision(18, 2);
         b.Property(x => x.ValorRecebido).HasPrecision(18, 2);
         b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.VendaId });

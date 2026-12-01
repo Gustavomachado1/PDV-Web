@@ -45,6 +45,9 @@ public static class PdvEndpoints
             Guid caixaId, PdvService pdv, CancellationToken ct) =>
             await ExecutarAsync(async () =>
                 Results.Ok(await pdv.ListarVendasSuspensasAsync(caixaId, ct))));
+        grupo.MapGet("/caixas/{caixaId:guid}/vendas-recentes", async (
+            Guid caixaId, PdvService pdv, CancellationToken ct) =>
+            await ExecutarAsync(async () => Results.Ok(await pdv.ListarVendasRecentesAsync(caixaId, ct))));
         grupo.MapPost("/caixas/{caixaId:guid}/vendas-suspensas/{vendaId:guid}/retomar", async (
             Guid caixaId, Guid vendaId, RetomarVendaPdvRequest request, PdvService pdv, CancellationToken ct) =>
             await ExecutarAsync(async () =>

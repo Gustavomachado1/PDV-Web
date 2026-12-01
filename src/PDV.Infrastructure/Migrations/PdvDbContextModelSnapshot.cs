@@ -1012,6 +1012,9 @@ namespace PDV.Infrastructure.Migrations
                     b.Property<Guid>("EmpresaId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("Estorno")
+                        .HasColumnType("bit");
+
                     b.Property<Guid>("FilialId")
                         .HasColumnType("uniqueidentifier");
 

@@ -72,6 +72,7 @@ public class Venda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
     public DateTime? CanceladaEmUtc { get; set; }
     public Guid? CanceladaPorId { get; set; }
     public string? JustificativaCancelamento { get; set; }
+    public bool EstornoFinanceiroConfirmado { get; set; }
     public DateTime? SuspensaEmUtc { get; set; }
     public ICollection<ItemVenda> Itens { get; set; } = [];
 }
@@ -110,4 +111,5 @@ public class PagamentoVenda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAudi
     public FormaPagamento Forma { get; set; }
     public decimal Valor { get; set; }
     public decimal? ValorRecebido { get; set; }
+    public bool Estorno { get; set; }
 }
