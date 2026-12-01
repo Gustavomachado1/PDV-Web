@@ -115,6 +115,12 @@ else
                 <div class="card-body">
                     <h2 class="h5">Finalizar venda</h2>
                     <p>Total: <strong>@FormatarMoeda(_carrinho.Total)</strong>. Informe uma ou mais formas de pagamento; a soma precisa fechar o total.</p>
+                    <div class="mb-3"><label class="form-label" for="cliente-venda">Cliente (opcional)</label>
+                        <select id="cliente-venda" class="form-select" @bind="_clienteVendaId">
+                            <option value="">Venda sem identificação</option>
+                            @foreach (var cliente in _clientes) { <option value="@cliente.Id">@cliente.Nome@(cliente.Documento is null ? "" : $" · {cliente.Documento}")</option> }
+                        </select>
+                    </div>
                     @foreach (var pagamento in _pagamentos)
                     {
                         <div class="row g-2 align-items-end mb-2" @key="pagamento.Forma">
@@ -344,6 +350,8 @@ else
     private PdvApiClient.CarrinhoDto _carrinho = new(null, [], 0m);
     private IReadOnlyList<PdvApiClient.VendaSuspensaDto> _vendasSuspensas = [];
     private IReadOnlyList<PdvApiClient.VendaRecenteDto> _vendasRecentes = [];
+    private IReadOnlyList<PdvApiClient.ClienteDto> _clientes = [];
+    private Guid? _clienteVendaId;
     private Guid? _caixaId;
     private bool _carregando = true;
     private bool _buscando;
@@ -382,6 +390,8 @@ else
         {
             _operacoes = await ApiPdv.ListarMinhasOperacoesAbertasAsync();
             _caixaId = _operacoes.FirstOrDefault()?.CaixaId;
+            try { _clientes = await ApiPdv.ListarClientesAsync(""); }
+            catch (UnauthorizedAccessException) { _clientes = []; }
             if (_caixaId is Guid caixaId)
             {
                 DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId));
@@ -535,12 +545,14 @@ else
         try
         {
             var resposta = await ApiPdv.FinalizarVendaAsync(caixaId, _pagamentos.Select(p =>
-                new PdvApiClient.PagamentoRequest(p.Forma, p.Valor, p.ValorRecebido)).ToArray());
+                new PdvApiClient.PagamentoRequest(p.Forma, p.Valor, p.ValorRecebido)).ToArray(),
+                clienteId: _clienteVendaId);
             _comprovante = resposta;
             DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId));
             _vendasRecentes = await ApiPdv.ListarVendasRecentesAsync(caixaId);
             _pagamentos.Clear(); _pagamentos.Add(new PagamentoEditavel { Forma = 1 });
             _pagamentoAlterado = false;
+            _clienteVendaId = null;
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
         { _erro = ex.Message; }

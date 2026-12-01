@@ -180,11 +180,11 @@ As operações devem respeitar as regras de autorização, o isolamento entre em
 
 **Validação mais recente:** `dotnet build` concluiu com sucesso e `dotnet test` aprovou os 61 testes da solução.
 
-O provisionamento inicial de empresa, filial, conta Administrador, perfis, permissões e plano é feito pelo comando administrativo de execução única `--bootstrap`. Para recuperar uma assinatura ausente em um banco local já provisionado, há o comando explícito `--provisionar-assinatura-local`, restrito a Development e com confirmação do banco; ele cria a assinatura Essencial ativa sem cobrança somente para desenvolvimento local. Consulte o [guia técnico](documentation/documentation/README.md) para conferir o banco e executar os comandos com segurança. A finalização de vendas, pagamentos, fechamento de caixa, devoluções e a proteção da auditoria por permissões do banco de dados permanecem pendentes.
+O provisionamento inicial de empresa, filial, conta Administrador, perfis, permissões e plano é feito pelo comando administrativo de execução única `--bootstrap`. Para recuperar uma assinatura ausente em um banco local já provisionado, há o comando explícito `--provisionar-assinatura-local`, restrito a Development e com confirmação do banco; ele cria a assinatura Essencial ativa sem cobrança somente para desenvolvimento local. A interface já contém as telas de operação de caixa e PDV, fechamento, relatórios e cadastro/histórico básico de clientes. O cadastro de clientes e sua associação às vendas usam a migration `ClientesBasicos`, ainda pendente de aplicação ao banco local. Devoluções parciais, créditos e vales-troca continuam no roadmap. Consulte o [guia técnico](documentation/documentation/README.md) para conferir o banco e executar comandos com segurança.
 
 ### Migrações e catálogo padrão
 
-As migrações `CatalogoInicial`, `HierarquiaCatalogo`, `HistoricoCodigosBarras`, `EstoquePorFilial`, `IntegridadeFilialEstoque`, `CondicoesComerciaisPorFilial`, `AberturaBasicaDeCaixa`, `CarrinhoPersistente`, `RemocaoAuditavelDeItemVenda`, `SuspensaoRetomadaVenda`, `CortesiaEProdutosPesaveis` e `ConfiguracaoPagamentoPorFilial` criam as tabelas de catálogo, estoque, condições comerciais, caixas, vendas e itens do carrinho, além dos campos de histórico, autorização de remoção, suspensão, cortesia, precisão de quantidade e políticas de pagamento por filial. Conforme confirmado pelo responsável pelo ambiente, as migrations até `CortesiaEProdutosPesaveis` foram aplicadas ao banco local `PdvWeb`; `ConfiguracaoPagamentoPorFilial` ainda precisa ser revisada e aplicada. Antes de aplicar migrations, faça backup e confirme que a connection string aponta para o ambiente e banco corretos. Gere e revise o SQL idempotente:
+As migrations mais recentes incluem fechamento/movimentações de caixa, pagamentos, conclusão e cancelamento de venda, estorno e clientes. Conforme confirmado nas etapas anteriores, o banco local `PdvWeb` recebeu as migrations até `ConfirmacaoEstornoFinanceiro`; `ClientesBasicos` precisa ser aplicada para liberar o cadastro e a associação de clientes. Antes de atualizar o banco, faça backup e confirme que a connection string aponta para o ambiente correto. Gere e revise o SQL idempotente:
 
 ```powershell
 dotnet ef migrations script --idempotent --project src\PDV.Infrastructure\PDV.Infrastructure.csproj --startup-project src\PDV.API\PDV.API.csproj --output pdv-migrations.sql
@@ -214,8 +214,8 @@ O armazenamento de tickets de autenticação da interface web é mantido em mem�
 |---|---|---|
 | 1 | Fundação, isolamento e autenticação | Parcialmente implementada; autenticação da API e login web integrados |
 | 2 | Produtos, cadastros e estoque | Parcialmente implementada; catálogo, estoque, inventário, condições comerciais por filial e consulta de produtos no PDV disponíveis |
-| 3 | Gestão de caixa e relatórios | Parcialmente implementada; cadastro e abertura básica de caixas disponíveis, fechamento e movimentações pendentes |
-| 4 | Clientes, devoluções e créditos | Planejada |
+| 3 | Gestão de caixa e relatórios | Caixa, movimentações, fechamento, histórico e relatórios básicos implementados |
+| 4 | Clientes, devoluções e créditos | Cadastro e histórico de clientes implementados; devoluções e créditos planejados |
 | 5 | Operação offline | Planejada |
 | 6 | Recursos complementares, IA, assinaturas e notificações | Planejada |
 

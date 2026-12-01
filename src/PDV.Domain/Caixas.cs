@@ -66,6 +66,7 @@ public class Venda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
     public Guid FilialId { get; set; }
     public Guid OperacaoCaixaId { get; set; }
     public Guid OperadorId { get; set; }
+    public Guid? ClienteId { get; set; }
     public StatusVenda Status { get; set; } = StatusVenda.EmAndamento;
     public DateTime IniciadaEmUtc { get; set; } = DateTime.UtcNow;
     public DateTime? FinalizadaEmUtc { get; set; }
@@ -75,6 +76,17 @@ public class Venda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
     public bool EstornoFinanceiroConfirmado { get; set; }
     public DateTime? SuspensaEmUtc { get; set; }
     public ICollection<ItemVenda> Itens { get; set; } = [];
+}
+
+/// <summary>Cadastro operacional de cliente, compartilhado entre filiais da empresa.</summary>
+public class Cliente : EntidadeBase, IEmpresaScoped, IAuditavel
+{
+    public Guid EmpresaId { get; set; }
+    public string Nome { get; set; } = "";
+    public string? Documento { get; set; }
+    public string? Telefone { get; set; }
+    public string? Email { get; set; }
+    public bool Ativo { get; set; } = true;
 }
 
 /// <summary>Snapshot do preço vigente no instante em que o produto entrou no carrinho.</summary>

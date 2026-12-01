@@ -46,9 +46,9 @@ public sealed class PdvApiClient(
             new CancelarVendaRequest(justificativa, confirmouEstornoFinanceiro), ct);
 
     public Task<FinalizacaoDto> FinalizarVendaAsync(Guid caixaId, IReadOnlyList<PagamentoRequest> pagamentos,
-        CancellationToken ct = default)
+        CancellationToken ct = default, Guid? clienteId = null)
         => SendAsync<FinalizacaoDto>(HttpMethod.Post, $"api/pdv/caixas/{caixaId}/carrinho/finalizar",
-            new FinalizarVendaRequest(pagamentos), ct);
+            new FinalizarVendaRequest(pagamentos, clienteId), ct);
 
     public Task<IReadOnlyList<VendaSuspensaDto>> ListarVendasSuspensasAsync(
         Guid caixaId, CancellationToken ct = default)
@@ -56,6 +56,14 @@ public sealed class PdvApiClient(
 
     public Task<IReadOnlyList<VendaRecenteDto>> ListarVendasRecentesAsync(Guid caixaId, CancellationToken ct = default)
         => GetAsync<IReadOnlyList<VendaRecenteDto>>($"api/pdv/caixas/{caixaId}/vendas-recentes", ct);
+
+    public Task<IReadOnlyList<ClienteDto>> ListarClientesAsync(string busca, CancellationToken ct = default)
+        => GetAsync<IReadOnlyList<ClienteDto>>($"api/clientes?busca={Uri.EscapeDataString(busca)}", ct);
+    public Task<ClienteDto> SalvarClienteAsync(ClienteRequest cliente, CancellationToken ct = default)
+        => SendAsync<ClienteDto>(cliente.Id is null ? HttpMethod.Post : HttpMethod.Put,
+            cliente.Id is Guid id ? $"api/clientes/{id}" : "api/clientes", cliente, ct);
+    public Task<IReadOnlyList<CompraClienteDto>> HistoricoClienteAsync(Guid id, CancellationToken ct = default)
+        => GetAsync<IReadOnlyList<CompraClienteDto>>($"api/clientes/{id}/historico", ct);
 
     public Task<CarrinhoDto> RetomarVendaAsync(Guid caixaId, Guid vendaId, string? login,
         string? senha, CancellationToken ct = default)
@@ -116,7 +124,10 @@ public sealed class PdvApiClient(
     public sealed record RetomarVendaRequest(string? Login, string? Senha);
     public sealed record CancelarVendaRequest(string Justificativa, bool ConfirmouEstornoFinanceiro);
     public sealed record PagamentoRequest(int Forma, decimal Valor, decimal? ValorRecebido);
-    public sealed record FinalizarVendaRequest(IReadOnlyList<PagamentoRequest> Pagamentos);
+    public sealed record FinalizarVendaRequest(IReadOnlyList<PagamentoRequest> Pagamentos, Guid? ClienteId = null);
+    public sealed record ClienteRequest(Guid? Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo = true);
+    public sealed record ClienteDto(Guid Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo);
+    public sealed record CompraClienteDto(Guid VendaId, DateTime? FinalizadaEmUtc, int Status, decimal Total);
     public sealed record FinalizacaoDto(Guid VendaId, DateTime FinalizadaEmUtc, decimal Total, decimal Troco,
         IReadOnlyList<ItemComprovanteDto> Itens, IReadOnlyList<PagamentoComprovanteDto> Pagamentos);
     public sealed record ItemComprovanteDto(string Descricao, string UnidadeMedida,

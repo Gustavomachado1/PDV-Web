@@ -322,6 +322,25 @@ internal class VendaConfig : IEntityTypeConfiguration<Venda>
         b.HasOne<Usuario>().WithMany()
             .HasForeignKey(x => new { x.EmpresaId, x.CanceladaPorId })
             .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+        b.HasOne<Cliente>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.ClienteId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+    }
+}
+
+internal class ClienteConfig : IEntityTypeConfiguration<Cliente>
+{
+    public void Configure(EntityTypeBuilder<Cliente> b)
+    {
+        b.Property(x => x.Nome).HasMaxLength(160).IsRequired();
+        b.Property(x => x.Documento).HasMaxLength(14);
+        b.Property(x => x.Telefone).HasMaxLength(20);
+        b.Property(x => x.Email).HasMaxLength(254);
+        b.Property(x => x.Ativo).IsRequired();
+        b.HasAlternateKey(x => new { x.EmpresaId, x.Id });
+        b.HasIndex(x => new { x.EmpresaId, x.Documento }).IsUnique()
+            .HasFilter("[Documento] IS NOT NULL");
+        b.HasIndex(x => new { x.EmpresaId, x.Nome });
     }
 }
 

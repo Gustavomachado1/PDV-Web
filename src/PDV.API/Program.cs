@@ -23,6 +23,7 @@ builder.Services.AddScoped<ComercialService>();
 builder.Services.AddScoped<CaixaService>();
 builder.Services.AddScoped<RelatorioService>();
 builder.Services.AddScoped<PdvService>();
+builder.Services.AddScoped<ClienteService>();
 builder.Services.AddScoped<ProvisionamentoInicialService>();
 builder.Services.AddScoped<ProvisionamentoAssinaturaLocalService>();
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
@@ -157,6 +158,7 @@ app.MapEstoqueEndpoints();
 app.MapComercialEndpoints();
 app.MapCaixaEndpoints();
 app.MapPdvEndpoints();
+app.MapClienteEndpoints();
 app.MapRelatorioEndpoints();
 
 app.Run();

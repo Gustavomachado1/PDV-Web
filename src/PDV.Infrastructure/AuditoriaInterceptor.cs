@@ -9,7 +9,7 @@ namespace PDV.Infrastructure;
 /// <summary>
 /// Executa a cada SaveChanges: (1) carimba/valida a empresa das entidades novas,
 /// (2) impede alterar ou excluir registros de auditoria, (3) grava a trilha de auditoria
-/// com valores anteriores e posteriores. Dados sensíveis (campos com "Hash") não são gravados.
+/// com valores anteriores e posteriores. Hashes e dados pessoais de clientes não são gravados.
 /// </summary>
 public sealed class AuditoriaInterceptor(IUsuarioAtual usuarioAtual) : SaveChangesInterceptor
 {
@@ -73,18 +73,22 @@ public sealed class AuditoriaInterceptor(IUsuarioAtual usuarioAtual) : SaveChang
             {
                 var nome = p.Metadata.Name;
                 if (nome == nameof(EntidadeBase.RowVersion) || nome.Contains("Hash")) continue;
+                var dado = entry.Entity is Cliente && nome is nameof(Cliente.Nome) or nameof(Cliente.Documento)
+                    or nameof(Cliente.Telefone) or nameof(Cliente.Email)
+                    ? "[DADO PESSOAL OMITIDO]"
+                    : (object?)null;
 
                 switch (entry.State)
                 {
                     case EntityState.Added:
-                        posteriores[nome] = p.CurrentValue;
+                        posteriores[nome] = dado ?? p.CurrentValue;
                         break;
                     case EntityState.Deleted:
-                        anteriores[nome] = p.OriginalValue;
+                        anteriores[nome] = dado ?? p.OriginalValue;
                         break;
                     case EntityState.Modified when p.IsModified:
-                        anteriores[nome] = p.OriginalValue;
-                        posteriores[nome] = p.CurrentValue;
+                        anteriores[nome] = dado ?? p.OriginalValue;
+                        posteriores[nome] = dado ?? p.CurrentValue;
                         break;
                 }
             }

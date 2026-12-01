@@ -207,6 +207,8 @@ public sealed class ProvisionamentoInicialService(
         var permissoes = new[]
         {
             new Permissao { Codigo = "catalogo.gerenciar", Descricao = "Gerenciar catálogo de produtos" },
+            new Permissao { Codigo = "clientes.consultar", Descricao = "Consultar clientes e histórico de compras" },
+            new Permissao { Codigo = "clientes.gerenciar", Descricao = "Cadastrar e atualizar clientes" },
             new Permissao { Codigo = "usuarios.gerenciar", Descricao = "Gerenciar usuários" },
             new Permissao { Codigo = "venda.cancelar", Descricao = "Cancelar vendas" },
             new Permissao { Codigo = "venda.item.remover", Descricao = "Remover itens de vendas em andamento" },
@@ -270,6 +272,9 @@ public sealed class ProvisionamentoInicialService(
         var permissoesGerenteCaixa = permissoes.Where(x => x.Codigo is
             "caixa.consultar" or "caixa.configurar" or "caixa.abrir" or "caixa.fechar" or "caixa.movimentar" or "venda.item.remover" or
             "venda.suspender" or "venda.retomar" or "venda.suspensa.consultar");
+        var permissoesGerenteClientes = permissoes.Where(x => x.Codigo is "clientes.consultar" or "clientes.gerenciar");
+        var permissoesOperadorClientes = permissoes.Where(x => x.Codigo == "clientes.consultar");
+        var permissoesEstoquistaClientes = permissoes.Where(x => x.Codigo == "clientes.consultar");
         var permissoesOperadorCaixa = permissoes.Where(x => x.Codigo is
             "caixa.consultar" or "caixa.abrir" or "caixa.fechar" or "caixa.movimentar" or "venda.suspender" or "venda.retomar" or "venda.suspensa.consultar");
         db.PerfisPermissoes.AddRange(
@@ -297,10 +302,28 @@ public sealed class ProvisionamentoInicialService(
                 PerfilId = gerente.Id,
                 PermissaoId = permissao.Id
             }))
+            .Concat(permissoesGerenteClientes.Select(permissao => new PerfilPermissao
+            {
+                EmpresaId = empresa.Id,
+                PerfilId = gerente.Id,
+                PermissaoId = permissao.Id
+            }))
             .Concat(permissoesOperadorCaixa.Select(permissao => new PerfilPermissao
             {
                 EmpresaId = empresa.Id,
                 PerfilId = operador.Id,
+                PermissaoId = permissao.Id
+            }))
+            .Concat(permissoesOperadorClientes.Select(permissao => new PerfilPermissao
+            {
+                EmpresaId = empresa.Id,
+                PerfilId = operador.Id,
+                PermissaoId = permissao.Id
+            }))
+            .Concat(permissoesEstoquistaClientes.Select(permissao => new PerfilPermissao
+            {
+                EmpresaId = empresa.Id,
+                PerfilId = estoquista.Id,
                 PermissaoId = permissao.Id
             })));
         db.Usuarios.Add(usuario);

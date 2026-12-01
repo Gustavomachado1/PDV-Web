@@ -1,0 +1,74 @@
+@page "/clientes"
+@using PDV.Web.Autenticacao
+@inject PdvApiClient Api
+
+<PageTitle>Clientes</PageTitle>
+<h1 class="mb-4">Clientes</h1>
+@if (_erro is not null) { <div class="alert alert-danger" role="alert">@_erro</div> }
+@if (_aviso is not null) { <div class="alert alert-success" role="status">@_aviso</div> }
+<div class="row g-4">
+    <div class="col-lg-5">
+        <section class="card"><div class="card-body">
+            <h2 class="h5">@(_form.Id is null ? "Novo cliente" : "Editar cliente")</h2>
+            <EditForm Model="_form" OnValidSubmit="SalvarAsync">
+                <div class="mb-3"><label class="form-label">Nome</label><InputText class="form-control" @bind-Value="_form.Nome" maxlength="160" /></div>
+                <div class="mb-3"><label class="form-label">CPF/CNPJ (opcional)</label><InputText class="form-control" @bind-Value="_form.Documento" maxlength="18" /></div>
+                <div class="mb-3"><label class="form-label">Telefone</label><InputText class="form-control" @bind-Value="_form.Telefone" maxlength="20" /></div>
+                <div class="mb-3"><label class="form-label">E-mail</label><InputText class="form-control" type="email" @bind-Value="_form.Email" maxlength="254" /></div>
+                @if (_form.Id is not null) { <div class="form-check mb-3"><InputCheckbox id="cliente-ativo" class="form-check-input" @bind-Value="_form.Ativo" /><label class="form-check-label" for="cliente-ativo">Ativo</label></div> }
+                <button class="btn btn-primary me-2" disabled="@_salvando">@(_salvando ? "Salvando..." : "Salvar cliente")</button>
+                @if (_form.Id is not null) { <button type="button" class="btn btn-outline-secondary" @onclick="Novo">Cancelar edição</button> }
+            </EditForm>
+        </div></section>
+    </div>
+    <div class="col-lg-7">
+        <section class="card"><div class="card-body">
+            <h2 class="h5">Buscar clientes</h2>
+            <div class="input-group mb-3"><input class="form-control" @bind="_busca" @bind:event="oninput" placeholder="Nome ou CPF/CNPJ" /><button class="btn btn-outline-primary" @onclick="BuscarAsync">Buscar</button></div>
+            <div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Nome</th><th>Documento</th><th>Contato</th><th></th></tr></thead><tbody>
+                @foreach (var c in _clientes) { <tr><td>@c.Nome@if (!c.Ativo) { <span class="badge text-bg-secondary ms-1">Inativo</span> }</td><td>@c.Documento</td><td>@c.Telefone<br />@c.Email</td><td><button class="btn btn-sm btn-outline-primary me-1" @onclick="() => Editar(c)">Editar</button><button class="btn btn-sm btn-outline-secondary" @onclick="() => VerHistoricoAsync(c)">Compras</button></td></tr> }
+            </tbody></table></div>
+        </div></section>
+    </div>
+</div>
+@if (_historicoCliente is not null)
+{
+    <section class="card mt-4"><div class="card-body"><h2 class="h5">Compras de @_historicoCliente</h2>
+        @if (_historico.Count == 0) { <p class="text-muted">Nenhuma venda encontrada.</p> }
+        else { <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Data</th><th>Venda</th><th>Status</th><th>Total</th></tr></thead><tbody>@foreach (var compra in _historico) { <tr><td>@(compra.FinalizadaEmUtc?.ToLocalTime().ToString("g") ?? "—")</td><td>@compra.VendaId</td><td>@(compra.Status == 3 ? "Finalizada" : "Cancelada")</td><td>@compra.Total.ToString("C")</td></tr> }</tbody></table></div> }
+    </div></section>
+}
+
+@code {
+    private ListagemForm _form = new();
+    private string _busca = "";
+    private IReadOnlyList<PdvApiClient.ClienteDto> _clientes = [];
+    private IReadOnlyList<PdvApiClient.CompraClienteDto> _historico = [];
+    private string? _historicoCliente, _erro, _aviso;
+    private bool _salvando;
+    protected override Task OnInitializedAsync() => BuscarAsync();
+    private async Task BuscarAsync()
+    {
+        try { _clientes = await Api.ListarClientesAsync(_busca); _erro = null; }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
+    }
+    private async Task SalvarAsync()
+    {
+        _salvando = true; _erro = _aviso = null;
+        try
+        {
+            await Api.SalvarClienteAsync(new PdvApiClient.ClienteRequest(_form.Id, _form.Nome, _form.Documento, _form.Telefone, _form.Email, _form.Ativo));
+            Novo(); _aviso = "Cadastro de cliente salvo."; await BuscarAsync();
+        }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
+        finally { _salvando = false; }
+    }
+    private void Editar(PdvApiClient.ClienteDto c) => _form = new() { Id = c.Id, Nome = c.Nome, Documento = c.Documento, Telefone = c.Telefone, Email = c.Email, Ativo = c.Ativo };
+    private void Novo() => _form = new();
+    private async Task VerHistoricoAsync(PdvApiClient.ClienteDto c)
+    {
+        try { _historicoCliente = c.Nome; _historico = await Api.HistoricoClienteAsync(c.Id); _erro = null; }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
+    }
+    private sealed class ListagemForm { public Guid? Id { get; set; } public string Nome { get; set; } = ""; public string? Documento { get; set; } public string? Telefone { get; set; } public string? Email { get; set; } public bool Ativo { get; set; } = true; }
+}

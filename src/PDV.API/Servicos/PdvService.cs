@@ -431,6 +431,8 @@ public sealed class PdvService(
         var total = itens.Sum(x => x.Subtotal);
         if (request.Pagamentos.Sum(x => x.Valor) != total)
             throw PdvException.Validacao("A soma dos pagamentos deve corresponder ao total da venda.", "pagamentos");
+        if (request.ClienteId is Guid clienteId && !await db.Clientes.AnyAsync(x => x.Id == clienteId && x.Ativo, ct))
+            throw PdvException.Validacao("O cliente selecionado não está disponível nesta empresa.", "clienteId");
         var config = await db.ConfiguracoesPagamentoFiliais.AsNoTracking()
             .SingleOrDefaultAsync(x => x.FilialId == operacao.FilialId, ct);
         if (request.Pagamentos.Count > 1 && config?.PermitePagamentoDividido != true)
@@ -474,6 +476,7 @@ public sealed class PdvService(
                 SolicitadoEmUtc = DateTime.UtcNow, ConcluidoEmUtc = DateTime.UtcNow });
         }
         var finalizadaEmUtc = DateTime.UtcNow;
+        venda.ClienteId = request.ClienteId;
         venda.Status = StatusVenda.Finalizada;
         venda.FinalizadaEmUtc = finalizadaEmUtc;
         await db.SaveChangesAsync(ct);
@@ -687,7 +690,7 @@ public sealed record CancelarVendaPdvRequest(string? Justificativa, bool Confirm
 public sealed record VendaCanceladaPdvDto(Guid VendaId, StatusVenda Status, DateTime CanceladaEmUtc,
     string Justificativa, bool Estornada = false);
 public sealed record PagamentoPdvRequest(FormaPagamento Forma, decimal Valor, decimal? ValorRecebido);
-public sealed record FinalizarVendaPdvRequest(IReadOnlyList<PagamentoPdvRequest> Pagamentos);
+public sealed record FinalizarVendaPdvRequest(IReadOnlyList<PagamentoPdvRequest> Pagamentos, Guid? ClienteId = null);
 public sealed record ItemComprovantePdvDto(string Descricao, string UnidadeMedida,
     decimal Quantidade, decimal PrecoUnitario, decimal Subtotal);
 public sealed record PagamentoComprovantePdvDto(FormaPagamento Forma, decimal Valor, decimal? ValorRecebido);

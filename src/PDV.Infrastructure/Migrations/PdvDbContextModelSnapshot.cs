@@ -257,6 +257,55 @@ namespace PDV.Infrastructure.Migrations
                     b.ToTable("Categorias");
                 });
 
+            modelBuilder.Entity("PDV.Domain.Cliente", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("Ativo")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Documento")
+                        .HasMaxLength(14)
+                        .HasColumnType("nvarchar(14)");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(254)
+                        .HasColumnType("nvarchar(254)");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Nome")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Telefone")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmpresaId", "Documento")
+                        .IsUnique()
+                        .HasFilter("[Documento] IS NOT NULL");
+
+                    b.HasIndex("EmpresaId", "Nome");
+
+                    b.ToTable("Clientes");
+                });
+
             modelBuilder.Entity("PDV.Domain.CodigoBarrasProduto", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1584,6 +1633,9 @@ namespace PDV.Infrastructure.Migrations
                     b.Property<Guid?>("CanceladaPorId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("ClienteId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("CriadoEmUtc")
                         .HasColumnType("datetime2");
 
@@ -1627,6 +1679,8 @@ namespace PDV.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("EmpresaId", "CanceladaPorId");
+
+                    b.HasIndex("EmpresaId", "ClienteId");
 
                     b.HasIndex("EmpresaId", "OperadorId");
 
@@ -1977,6 +2031,12 @@ namespace PDV.Infrastructure.Migrations
                     b.HasOne("PDV.Domain.Usuario", null)
                         .WithMany()
                         .HasForeignKey("EmpresaId", "CanceladaPorId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PDV.Domain.Cliente", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "ClienteId")
                         .HasPrincipalKey("EmpresaId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
 
