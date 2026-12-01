@@ -94,7 +94,13 @@ else
                                 <tr>
                                     <th colspan="3">Total</th>
                                     <th>@FormatarMoeda(_carrinho.Total)</th>
-                                    <th><button class="btn btn-sm btn-outline-warning" @onclick="SuspenderVendaAsync" disabled="@_suspendendo">Suspender venda</button></th>
+                                    <th>
+                                        <button class="btn btn-sm btn-outline-warning me-1" @onclick="SuspenderVendaAsync" disabled="@_suspendendo">Suspender venda</button>
+                                        @if (PodeCancelar && _carrinho.VendaId is Guid vendaAtiva)
+                                        {
+                                            <button class="btn btn-sm btn-outline-danger" @onclick="() => PrepararCancelamentoAtiva(vendaAtiva)">Cancelar venda</button>
+                                        }
+                                    </th>
                                 </tr>
                             </tfoot>
                         </table>
@@ -169,7 +175,10 @@ else
                                         <td>@(venda.SuspensaEmUtc?.ToLocalTime().ToString("g", CulturaBrasileira))</td>
                                         <td>@venda.QuantidadeItens</td>
                                         <td>@FormatarMoeda(venda.Total)</td>
-                                        <td><button class="btn btn-sm btn-outline-primary" @onclick="() => PrepararRetomada(venda)" disabled="@_retomando">Retomar</button></td>
+                                        <td>
+                                            <button class="btn btn-sm btn-outline-primary me-1" @onclick="() => PrepararRetomada(venda)" disabled="@_retomando">Retomar</button>
+                                            @if (PodeCancelar) { <button class="btn btn-sm btn-outline-danger" @onclick="() => PrepararCancelamentoSuspensa(venda.VendaId)">Cancelar</button> }
+                                        </td>
                                     </tr>
                                 }
                             </tbody>
@@ -222,6 +231,20 @@ else
                         @(_removendo ? "Removendo..." : "Confirmar remoção")
                     </button>
                     <button class="btn btn-outline-secondary" @onclick="CancelarRemocao" disabled="@_removendo">Manter item</button>
+                </div>
+            </section>
+        }
+
+        @if (_vendaCancelamentoId is Guid vendaParaCancelar)
+        {
+            <section class="card border-danger mb-4" aria-labelledby="cancelamento-titulo">
+                <div class="card-body">
+                    <h2 id="cancelamento-titulo" class="h5">Cancelar @_vendaCancelamentoDescricao</h2>
+                    <p>O registro será preservado para auditoria. Este fluxo não cancela vendas finalizadas.</p>
+                    <label class="form-label" for="pdv-cancelamento-justificativa">Justificativa obrigatória</label>
+                    <InputText id="pdv-cancelamento-justificativa" class="form-control mb-3" maxlength="500" @bind-Value="_justificativaCancelamento" />
+                    <button class="btn btn-danger me-2" @onclick="() => ConfirmarCancelamentoAsync(vendaParaCancelar)" disabled="@_cancelando">@(_cancelando ? "Cancelando..." : "Confirmar cancelamento")</button>
+                    <button class="btn btn-outline-secondary" @onclick="CancelarConfirmacaoCancelamento" disabled="@_cancelando">Voltar</button>
                 </div>
             </section>
         }
@@ -300,6 +323,11 @@ else
     private bool _removendo;
     private bool _suspendendo;
     private bool _retomando;
+    private bool _cancelando;
+    private Guid? _vendaCancelamentoId;
+    private string _vendaCancelamentoDescricao = "";
+    private string _justificativaCancelamento = "";
+    private bool PodeCancelar => _operacoes.FirstOrDefault(x => x.CaixaId == _caixaId)?.PodeCancelar == true;
     private bool _finalizando;
     private bool _pagamentoAlterado;
     private PdvApiClient.FinalizacaoDto? _comprovante;
@@ -495,6 +523,37 @@ else
         _vendaRetomada = venda;
         _loginAutorizadorRetomada = "";
         _senhaAutorizadorRetomada = "";
+    }
+
+    private void PrepararCancelamento(Guid vendaId, string descricao)
+    {
+        _erro = null; _vendaCancelamentoId = vendaId;
+        _vendaCancelamentoDescricao = descricao; _justificativaCancelamento = "";
+    }
+
+    private void PrepararCancelamentoAtiva(Guid vendaId) => PrepararCancelamento(vendaId, "venda em andamento");
+    private void PrepararCancelamentoSuspensa(Guid vendaId) => PrepararCancelamento(vendaId, "venda suspensa");
+
+    private void CancelarConfirmacaoCancelamento() => _vendaCancelamentoId = null;
+
+    private async Task ConfirmarCancelamentoAsync(Guid vendaId)
+    {
+        if (_caixaId is not Guid caixaId || string.IsNullOrWhiteSpace(_justificativaCancelamento))
+        {
+            _erro = "Informe uma justificativa para cancelar a venda.";
+            return;
+        }
+        _erro = null; _cancelando = true;
+        try
+        {
+            await ApiPdv.CancelarVendaAsync(caixaId, vendaId, _justificativaCancelamento.Trim());
+            _vendaCancelamentoId = null;
+            DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId));
+            _vendasSuspensas = await ApiPdv.ListarVendasSuspensasAsync(caixaId);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        { _erro = ex.Message; }
+        finally { _cancelando = false; }
     }
 
     private void CancelarRetomada() => _vendaRetomada = null;

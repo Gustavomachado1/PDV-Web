@@ -1575,6 +1575,12 @@ namespace PDV.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("CanceladaEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("CanceladaPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("CriadoEmUtc")
                         .HasColumnType("datetime2");
 
@@ -1584,8 +1590,15 @@ namespace PDV.Infrastructure.Migrations
                     b.Property<Guid>("FilialId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("FinalizadaEmUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime>("IniciadaEmUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("JustificativaCancelamento")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
 
                     b.Property<Guid>("OperacaoCaixaId")
                         .HasColumnType("uniqueidentifier");
@@ -1607,7 +1620,11 @@ namespace PDV.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("EmpresaId", "CanceladaPorId");
+
                     b.HasIndex("EmpresaId", "OperadorId");
+
+                    b.HasIndex("EmpresaId", "FilialId", "FinalizadaEmUtc");
 
                     b.HasIndex("EmpresaId", "FilialId", "OperacaoCaixaId")
                         .IsUnique()
@@ -1951,6 +1968,12 @@ namespace PDV.Infrastructure.Migrations
 
             modelBuilder.Entity("PDV.Domain.Venda", b =>
                 {
+                    b.HasOne("PDV.Domain.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "CanceladaPorId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("PDV.Domain.Usuario", null)
                         .WithMany()
                         .HasForeignKey("EmpresaId", "OperadorId")

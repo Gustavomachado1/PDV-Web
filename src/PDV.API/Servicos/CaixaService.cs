@@ -78,6 +78,46 @@ public sealed class CaixaService(
                 configuracao.ExigeRecebidoCredito, configuracao.ExigeRecebidoDebito);
     }
 
+    public async Task<IReadOnlyList<FechamentoHistoricoDto>> ListarFechamentosAsync(Guid filialId, CancellationToken ct)
+    {
+        await ExigirAcessoAsync(filialId, "caixa.consultar", ct);
+        var operacoes = await (from operacao in db.OperacoesCaixa.AsNoTracking()
+                               join caixa in db.Caixas.AsNoTracking() on operacao.CaixaId equals caixa.Id
+                               where operacao.FilialId == filialId && operacao.EncerradoEmUtc != null
+                               orderby operacao.EncerradoEmUtc descending
+                               select new
+                               {
+                                   operacao.Id, operacao.CaixaId, caixa.Codigo, caixa.Nome,
+                                   operacao.AbertoEmUtc, Encerrado = operacao.EncerradoEmUtc!.Value,
+                                   operacao.UsuarioAberturaId, operacao.UsuarioEncerramentoId,
+                                   operacao.ValorInicial, operacao.DinheiroEsperado, operacao.PixEsperado,
+                                   operacao.CreditoEsperado, operacao.DebitoEsperado,
+                                   operacao.DinheiroDeclarado, operacao.PixDeclarado,
+                                   operacao.CreditoDeclarado, operacao.DebitoDeclarado,
+                                   operacao.JustificativaFechamento
+                               }).Take(50).ToListAsync(ct);
+        if (operacoes.Count == 0) return [];
+        var ids = operacoes.Select(x => x.Id).ToArray();
+        var movimentos = await db.MovimentacoesCaixa.AsNoTracking().Where(x => ids.Contains(x.OperacaoCaixaId))
+            .GroupBy(x => new { x.OperacaoCaixaId, x.Tipo })
+            .Select(g => new { g.Key.OperacaoCaixaId, g.Key.Tipo, Total = g.Sum(x => x.Valor) })
+            .ToListAsync(ct);
+        var totais = movimentos.ToDictionary(x => (x.OperacaoCaixaId, x.Tipo), x => x.Total);
+        var nomes = await NomesUsuariosAsync(operacoes.SelectMany(x =>
+            x.UsuarioEncerramentoId is Guid encerramento ? new[] { x.UsuarioAberturaId, encerramento } : new[] { x.UsuarioAberturaId }), ct);
+        return operacoes.Select(x => new FechamentoHistoricoDto(
+            x.Id, x.CaixaId, x.Codigo, x.Nome, x.AbertoEmUtc, x.Encerrado,
+            nomes.GetValueOrDefault(x.UsuarioAberturaId, "Operador"),
+            x.UsuarioEncerramentoId is Guid uid ? nomes.GetValueOrDefault(uid, "Usuário") : "Usuário",
+            x.ValorInicial, x.DinheiroEsperado ?? 0m, x.PixEsperado ?? 0m,
+            x.CreditoEsperado ?? 0m, x.DebitoEsperado ?? 0m,
+            x.DinheiroDeclarado ?? 0m, x.PixDeclarado ?? 0m,
+            x.CreditoDeclarado ?? 0m, x.DebitoDeclarado ?? 0m,
+            totais.GetValueOrDefault((x.Id, TipoMovimentacaoCaixa.Suprimento)),
+            totais.GetValueOrDefault((x.Id, TipoMovimentacaoCaixa.Sangria)),
+            x.JustificativaFechamento)).ToArray();
+    }
+
     public async Task<ConfiguracaoPagamentoDto> AtualizarConfiguracaoPagamentoAsync(
         Guid filialId, ConfigurarPagamentoRequest? request, CancellationToken ct)
     {
@@ -331,6 +371,17 @@ public sealed record FechamentoCaixaDto(Guid OperacaoId, DateTime EncerradoEmUtc
     decimal DinheiroDeclarado, decimal PixDeclarado, decimal CreditoDeclarado, decimal DebitoDeclarado,
     decimal DiferencaDinheiro, decimal DiferencaPix, decimal DiferencaCredito, decimal DiferencaDebito,
     string? Justificativa);
+public sealed record FechamentoHistoricoDto(Guid OperacaoId, Guid CaixaId, string CaixaCodigo, string CaixaNome,
+    DateTime AbertoEmUtc, DateTime EncerradoEmUtc, string OperadorAbertura, string OperadorFechamento,
+    decimal ValorInicial, decimal DinheiroEsperado, decimal PixEsperado, decimal CreditoEsperado, decimal DebitoEsperado,
+    decimal DinheiroDeclarado, decimal PixDeclarado, decimal CreditoDeclarado, decimal DebitoDeclarado,
+    decimal TotalSuprimentos, decimal TotalSangrias, string? Justificativa)
+{
+    public decimal DiferencaDinheiro => DinheiroDeclarado - DinheiroEsperado;
+    public decimal DiferencaPix => PixDeclarado - PixEsperado;
+    public decimal DiferencaCredito => CreditoDeclarado - CreditoEsperado;
+    public decimal DiferencaDebito => DebitoDeclarado - DebitoEsperado;
+}
 public sealed record AbrirCaixaRequest(decimal ValorInicial = 0m);
 public sealed record ConfigurarPagamentoRequest(
     bool? PermitePagamentoDividido,

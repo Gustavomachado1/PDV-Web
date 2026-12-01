@@ -306,15 +306,20 @@ internal class VendaConfig : IEntityTypeConfiguration<Venda>
     public void Configure(EntityTypeBuilder<Venda> b)
     {
         b.Property(x => x.Status).IsRequired();
+        b.Property(x => x.JustificativaCancelamento).HasMaxLength(500);
         b.HasAlternateKey(x => new { x.EmpresaId, x.FilialId, x.Id });
         b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.OperacaoCaixaId })
             .IsUnique().HasFilter("[Status] = 1");
         b.HasIndex(x => new { x.EmpresaId, x.OperacaoCaixaId, x.Status });
+        b.HasIndex(x => new { x.EmpresaId, x.FilialId, x.FinalizadaEmUtc });
         b.HasOne<OperacaoCaixa>().WithMany()
             .HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.OperacaoCaixaId })
             .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
         b.HasOne<Usuario>().WithMany()
             .HasForeignKey(x => new { x.EmpresaId, x.OperadorId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+        b.HasOne<Usuario>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.CanceladaPorId })
             .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
     }
 }

@@ -219,6 +219,32 @@ else
                 @if (!string.IsNullOrWhiteSpace(_fechamentoResultado.Justificativa)) { <p>Justificativa: @_fechamentoResultado.Justificativa</p> }
             </div></section>
         }
+
+        <section class="card mt-4"><div class="card-body">
+            <h2 class="h5">Histórico de fechamentos</h2>
+            @if (_fechamentos.Count == 0)
+            {
+                <p class="text-muted mb-0">Ainda não há fechamentos nesta filial.</p>
+            }
+            else
+            {
+                @foreach (var fechamento in _fechamentos)
+                {
+                    var divergenciaTotal = Math.Abs(fechamento.DiferencaDinheiro) + Math.Abs(fechamento.DiferencaPix) + Math.Abs(fechamento.DiferencaCredito) + Math.Abs(fechamento.DiferencaDebito);
+                    <details class="border rounded p-3 mb-2">
+                        <summary>@fechamento.CaixaCodigo / @fechamento.CaixaNome — @fechamento.EncerradoEmUtc.ToLocalTime().ToString("g") — operador: @fechamento.OperadorFechamento — divergência absoluta: @divergenciaTotal.ToString("C2")</summary>
+                        <p class="mt-2">Aberto por @fechamento.OperadorAbertura às @fechamento.AbertoEmUtc.ToLocalTime().ToString("g"). Fundo inicial: @fechamento.ValorInicial.ToString("C2"). Suprimentos: @fechamento.TotalSuprimentos.ToString("C2"). Sangrias: @fechamento.TotalSangrias.ToString("C2").</p>
+                        <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Forma</th><th>Esperado</th><th>Declarado</th><th>Diferença</th></tr></thead><tbody>
+                            <tr><td>Dinheiro</td><td>@fechamento.DinheiroEsperado.ToString("C2")</td><td>@fechamento.DinheiroDeclarado.ToString("C2")</td><td>@fechamento.DiferencaDinheiro.ToString("C2")</td></tr>
+                            <tr><td>PIX</td><td>@fechamento.PixEsperado.ToString("C2")</td><td>@fechamento.PixDeclarado.ToString("C2")</td><td>@fechamento.DiferencaPix.ToString("C2")</td></tr>
+                            <tr><td>Crédito</td><td>@fechamento.CreditoEsperado.ToString("C2")</td><td>@fechamento.CreditoDeclarado.ToString("C2")</td><td>@fechamento.DiferencaCredito.ToString("C2")</td></tr>
+                            <tr><td>Débito</td><td>@fechamento.DebitoEsperado.ToString("C2")</td><td>@fechamento.DebitoDeclarado.ToString("C2")</td><td>@fechamento.DiferencaDebito.ToString("C2")</td></tr>
+                        </tbody></table></div>
+                        @if (!string.IsNullOrWhiteSpace(fechamento.Justificativa)) { <p class="mb-0">Justificativa: @fechamento.Justificativa</p> }
+                    </details>
+                }
+            }
+        </div></section>
     }
 }
 
@@ -240,6 +266,7 @@ else
     private CaixaApiClient.CaixaDto? _caixaFechamento;
     private IReadOnlyList<CaixaApiClient.MovimentacaoDto> _movimentacoes = [];
     private CaixaApiClient.FechamentoDto? _fechamentoResultado;
+    private IReadOnlyList<CaixaApiClient.FechamentoHistoricoDto> _fechamentos = [];
     private int _tipoMovimentacao = 1;
     private decimal _valorMovimentacao;
     private string _justificativaMovimentacao = "";
@@ -277,6 +304,7 @@ else
         _caixas = _filialId is Guid id ? await ApiCaixas.ListarAsync(id) : [];
         if (_filialId is Guid filialId)
         {
+            _fechamentos = await ApiCaixas.ListarFechamentosAsync(filialId);
             _configPagamento = await ApiCaixas.ObterConfiguracaoPagamentoAsync(filialId);
             _pagamentoForm = new PagamentoForm
             {

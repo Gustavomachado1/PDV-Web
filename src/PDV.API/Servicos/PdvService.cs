@@ -16,7 +16,8 @@ public sealed class PdvService(
     public async Task<IReadOnlyList<OperacaoAbertaPdvDto>> ListarMinhasOperacoesAbertasAsync(CancellationToken ct)
     {
         var usuarioId = await ExigirPermissaoAsync("caixa.consultar", ct);
-        return await (from operacao in db.OperacoesCaixa.AsNoTracking()
+        var podeCancelar = await autorizacao.TemPermissaoAsync(usuarioId, "venda.cancelar", ct);
+        var operacoes = await (from operacao in db.OperacoesCaixa.AsNoTracking()
                       join caixa in db.Caixas.AsNoTracking() on operacao.CaixaId equals caixa.Id
                       join filial in db.Filiais.AsNoTracking() on operacao.FilialId equals filial.Id
                       where operacao.UsuarioAberturaId == usuarioId &&
@@ -26,6 +27,33 @@ public sealed class PdvService(
                           operacao.Id, caixa.Id, caixa.Codigo, caixa.Nome,
                           filial.Id, filial.Codigo, filial.Nome, operacao.AbertoEmUtc))
             .ToListAsync(ct);
+        return operacoes.Select(x => new OperacaoAbertaPdvDto(x.OperacaoId, x.CaixaId,
+            x.CaixaCodigo, x.CaixaNome, x.FilialId, x.FilialCodigo, x.FilialNome,
+            x.AbertoEmUtc, podeCancelar)).ToArray();
+    }
+
+    public async Task<VendaCanceladaPdvDto> CancelarVendaAsync(
+        Guid caixaId, Guid vendaId, CancelarVendaPdvRequest? request, CancellationToken ct)
+    {
+        var usuarioId = await ExigirPermissaoAsync("venda.cancelar", ct);
+        var justificativa = request?.Justificativa?.Trim();
+        if (string.IsNullOrWhiteSpace(justificativa) || justificativa.Length > 500)
+            throw PdvException.Validacao("Informe uma justificativa de até 500 caracteres para o cancelamento.", "justificativa");
+        await using var transacao = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var venda = await db.Vendas.SingleOrDefaultAsync(x => x.Id == vendaId && x.Status != StatusVenda.Cancelada &&
+            db.OperacoesCaixa.Any(o => o.Id == x.OperacaoCaixaId && o.CaixaId == caixaId && o.EncerradoEmUtc == null), ct)
+            ?? throw PdvException.NaoEncontrado("A venda aberta não foi encontrada para este caixa.");
+        if (!await db.UsuariosFiliais.AnyAsync(x => x.UsuarioId == usuarioId && x.FilialId == venda.FilialId, ct))
+            throw PdvException.NaoEncontrado("O caixa não está disponível para este usuário.");
+        if (venda.Status is not (StatusVenda.EmAndamento or StatusVenda.Suspensa))
+            throw PdvException.Conflito("Este fluxo cancela somente vendas em andamento ou suspensas. Vendas finalizadas exigem devolução e estorno.");
+        venda.Status = StatusVenda.Cancelada;
+        venda.CanceladaEmUtc = DateTime.UtcNow;
+        venda.CanceladaPorId = usuarioId;
+        venda.JustificativaCancelamento = justificativa;
+        await db.SaveChangesAsync(ct);
+        await transacao.CommitAsync(ct);
+        return new VendaCanceladaPdvDto(venda.Id, venda.Status, venda.CanceladaEmUtc.Value, justificativa);
     }
 
     public async Task<IReadOnlyList<ProdutoConsultaPdvDto>> BuscarProdutosAsync(
@@ -400,12 +428,14 @@ public sealed class PdvService(
                 SaldoAnterior = anterior, SaldoResultante = saldo.Quantidade, Justificativa = $"Venda {venda.Id}",
                 SolicitadoEmUtc = DateTime.UtcNow, ConcluidoEmUtc = DateTime.UtcNow });
         }
+        var finalizadaEmUtc = DateTime.UtcNow;
         venda.Status = StatusVenda.Finalizada;
+        venda.FinalizadaEmUtc = finalizadaEmUtc;
         await db.SaveChangesAsync(ct);
         await transacao.CommitAsync(ct);
         var troco = request.Pagamentos.Where(x => x.Forma == FormaPagamento.Dinheiro)
             .Sum(x => (x.ValorRecebido ?? x.Valor) - x.Valor);
-        return new FinalizarVendaPdvDto(venda.Id, DateTime.UtcNow, total, troco,
+        return new FinalizarVendaPdvDto(venda.Id, finalizadaEmUtc, total, troco,
             itens.Select(x => new ItemComprovantePdvDto(x.DescricaoProduto, x.UnidadeMedida,
                 x.Quantidade, x.PrecoUnitario, x.Subtotal)).ToArray(),
             request.Pagamentos.Select(x => new PagamentoComprovantePdvDto(x.Forma, x.Valor, x.ValorRecebido)).ToArray());
@@ -565,7 +595,7 @@ public sealed class PdvService(
 
 public sealed record OperacaoAbertaPdvDto(
     Guid OperacaoId, Guid CaixaId, string CaixaCodigo, string CaixaNome,
-    Guid FilialId, string FilialCodigo, string FilialNome, DateTime AbertoEmUtc);
+    Guid FilialId, string FilialCodigo, string FilialNome, DateTime AbertoEmUtc, bool PodeCancelar = false);
 public sealed record ProdutoConsultaPdvDto(
     Guid ProdutoId, string Descricao, string UnidadeMedida,
     bool Pesavel, int PrecisaoQuantidade, bool Cortesia,
@@ -581,6 +611,8 @@ public sealed record RemoverItemPdvRequest(
 public sealed record VendaSuspensaPdvDto(
     Guid VendaId, DateTime IniciadaEmUtc, DateTime? SuspensaEmUtc, int QuantidadeItens, decimal Total);
 public sealed record RetomarVendaPdvRequest(string? Login, string? Senha);
+public sealed record CancelarVendaPdvRequest(string? Justificativa);
+public sealed record VendaCanceladaPdvDto(Guid VendaId, StatusVenda Status, DateTime CanceladaEmUtc, string Justificativa);
 public sealed record PagamentoPdvRequest(FormaPagamento Forma, decimal Valor, decimal? ValorRecebido);
 public sealed record FinalizarVendaPdvRequest(IReadOnlyList<PagamentoPdvRequest> Pagamentos);
 public sealed record ItemComprovantePdvDto(string Descricao, string UnidadeMedida,

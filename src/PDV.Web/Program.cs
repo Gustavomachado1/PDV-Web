@@ -15,6 +15,7 @@ builder.Services.AddScoped<EstoqueApiClient>();
 builder.Services.AddScoped<ComercialApiClient>();
 builder.Services.AddScoped<CaixaApiClient>();
 builder.Services.AddScoped<PdvApiClient>();
+builder.Services.AddScoped<RelatorioApiClient>();
 builder.Services.AddSingleton<ITicketStore, ArmazenamentoTicketAutenticacao>();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>

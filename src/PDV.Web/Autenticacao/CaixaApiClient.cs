@@ -19,6 +19,9 @@ public sealed class CaixaApiClient(
         Guid filialId, CancellationToken ct = default)
         => GetAsync<ConfiguracaoPagamentoDto>($"api/caixas/{filialId}/pagamentos", ct);
 
+    public Task<IReadOnlyList<FechamentoHistoricoDto>> ListarFechamentosAsync(Guid filialId, CancellationToken ct = default)
+        => GetAsync<IReadOnlyList<FechamentoHistoricoDto>>($"api/caixas/{filialId}/fechamentos", ct);
+
     public Task<ConfiguracaoPagamentoDto> AtualizarConfiguracaoPagamentoAsync(
         Guid filialId, ConfigurarPagamentoRequest request, CancellationToken ct = default)
         => SendAsync<ConfiguracaoPagamentoDto>(HttpMethod.Put,
@@ -95,6 +98,17 @@ public sealed class CaixaApiClient(
         decimal DinheiroDeclarado, decimal PixDeclarado, decimal CreditoDeclarado, decimal DebitoDeclarado,
         decimal DiferencaDinheiro, decimal DiferencaPix, decimal DiferencaCredito, decimal DiferencaDebito,
         string? Justificativa);
+    public sealed record FechamentoHistoricoDto(Guid OperacaoId, Guid CaixaId, string CaixaCodigo, string CaixaNome,
+        DateTime AbertoEmUtc, DateTime EncerradoEmUtc, string OperadorAbertura, string OperadorFechamento,
+        decimal ValorInicial, decimal DinheiroEsperado, decimal PixEsperado, decimal CreditoEsperado, decimal DebitoEsperado,
+        decimal DinheiroDeclarado, decimal PixDeclarado, decimal CreditoDeclarado, decimal DebitoDeclarado,
+        decimal TotalSuprimentos, decimal TotalSangrias, string? Justificativa)
+    {
+        public decimal DiferencaDinheiro => DinheiroDeclarado - DinheiroEsperado;
+        public decimal DiferencaPix => PixDeclarado - PixEsperado;
+        public decimal DiferencaCredito => CreditoDeclarado - CreditoEsperado;
+        public decimal DiferencaDebito => DebitoDeclarado - DebitoEsperado;
+    }
     public sealed record CriarCaixaRequest(string Codigo, string Nome);
     public sealed record ConfiguracaoPagamentoDto(
         bool Configurado,

@@ -1,0 +1,121 @@
+@page "/relatorios"
+@attribute [Authorize]
+@using System.Globalization
+@using PDV.Web.Autenticacao
+@inject CaixaApiClient ApiCaixas
+@inject RelatorioApiClient ApiRelatorios
+
+<PageTitle>Relatório de vendas | PDV Web</PageTitle>
+
+<h1>Relatório de vendas</h1>
+<p class="text-muted">Consulte vendas concluídas por filial, operador, produto e forma de pagamento.</p>
+
+@if (!string.IsNullOrWhiteSpace(_erro))
+{
+    <div class="alert alert-danger" role="alert">@_erro</div>
+}
+@if (_carregandoFiliais)
+{
+    <p role="status">Carregando filiais...</p>
+}
+else if (_filiais.Count == 0)
+{
+    <div class="alert alert-info">Não há filiais disponíveis para este usuário.</div>
+}
+else
+{
+    <EditForm Model="_filtros" OnValidSubmit="ConsultarAsync" class="card mb-4">
+        <div class="card-body">
+            <DataAnnotationsValidator />
+            <div class="row g-3 align-items-end">
+                <div class="col-md-4">
+                    <label class="form-label" for="relatorio-filial">Filial</label>
+                    <InputSelect id="relatorio-filial" class="form-select" @bind-Value="_filtros.FilialId">
+                        @foreach (var filial in _filiais) { <option value="@filial.Id">@filial.Codigo — @filial.Nome</option> }
+                    </InputSelect>
+                </div>
+                <div class="col-md-3"><label class="form-label" for="relatorio-de">De</label><InputDate id="relatorio-de" class="form-control" @bind-Value="_filtros.De" /></div>
+                <div class="col-md-3"><label class="form-label" for="relatorio-ate">Até</label><InputDate id="relatorio-ate" class="form-control" @bind-Value="_filtros.Ate" /></div>
+                <div class="col-md-2"><button class="btn btn-primary w-100" type="submit" disabled="@_consultando">@(_consultando ? "Consultando..." : "Consultar")</button></div>
+            </div>
+            <p class="form-text mb-0">O intervalo máximo é de 90 dias. São consideradas apenas vendas concluídas.</p>
+        </div>
+    </EditForm>
+
+    @if (_relatorio is not null)
+    {
+        <div class="row g-3 mb-4">
+            <div class="col-md-6"><section class="card h-100"><div class="card-body"><h2 class="h6">Total vendido</h2><p class="display-6 mb-0">@FormatarMoeda(_relatorio.TotalVendido)</p></div></section></div>
+            <div class="col-md-6"><section class="card h-100"><div class="card-body"><h2 class="h6">Vendas concluídas</h2><p class="display-6 mb-0">@_relatorio.QuantidadeVendas</p></div></section></div>
+        </div>
+
+        <section class="card mb-4"><div class="card-body">
+            <h2 class="h5">Por operador</h2>
+            @if (_relatorio.PorOperador.Count == 0) { <p class="text-muted mb-0">Sem vendas no período.</p> }
+            else { <div class="table-responsive"><table class="table table-hover"><thead><tr><th>Operador</th><th>Vendas</th><th>Total</th></tr></thead><tbody>
+                @foreach (var operador in _relatorio.PorOperador) { <tr><td>@operador.Operador</td><td>@operador.QuantidadeVendas</td><td>@FormatarMoeda(operador.Total)</td></tr> }
+            </tbody></table></div> }
+        </div></section>
+
+        <div class="row g-3">
+            <div class="col-lg-7"><section class="card h-100"><div class="card-body">
+                <h2 class="h5">Produtos vendidos</h2>
+                @if (_relatorio.Produtos.Count == 0) { <p class="text-muted mb-0">Sem itens vendidos no período.</p> }
+                else { <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Produto</th><th>Quantidade</th><th>Total</th></tr></thead><tbody>
+                    @foreach (var produto in _relatorio.Produtos) { <tr><td>@produto.Descricao <small class="text-muted">(@produto.UnidadeMedida)</small></td><td>@produto.Quantidade.ToString("0.######", CulturaBrasileira)</td><td>@FormatarMoeda(produto.Total)</td></tr> }
+                </tbody></table></div> }
+            </div></section></div>
+            <div class="col-lg-5"><section class="card h-100"><div class="card-body">
+                <h2 class="h5">Por forma de pagamento</h2>
+                @if (_relatorio.PorFormaPagamento.Count == 0) { <p class="text-muted mb-0">Sem pagamentos no período.</p> }
+                else { <ul class="list-group list-group-flush">@foreach (var forma in _relatorio.PorFormaPagamento) { <li class="list-group-item d-flex justify-content-between"><span>@NomeFormaPagamento(forma.Forma)</span><strong>@FormatarMoeda(forma.Total)</strong></li> }</ul> }
+            </div></section></div>
+        </div>
+    }
+}
+
+@code {
+    private static readonly CultureInfo CulturaBrasileira = CultureInfo.GetCultureInfo("pt-BR");
+    private IReadOnlyList<CaixaApiClient.FilialDto> _filiais = [];
+    private bool _carregandoFiliais = true;
+    private bool _consultando;
+    private string? _erro;
+    private FiltrosRelatorio _filtros = new();
+    private RelatorioApiClient.RelatorioVendasDto? _relatorio;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _filiais = await ApiCaixas.ListarFiliaisAsync();
+            _filtros.FilialId = _filiais.FirstOrDefault()?.Id ?? Guid.Empty;
+            _filtros.Ate = DateOnly.FromDateTime(DateTime.Now);
+            _filtros.De = _filtros.Ate.AddDays(-7);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = ex.Message; }
+        finally { _carregandoFiliais = false; }
+    }
+
+    private async Task ConsultarAsync()
+    {
+        _erro = null; _relatorio = null; _consultando = true;
+        try
+        {
+            var deUtc = _filtros.De.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local).ToUniversalTime();
+            var ateUtc = _filtros.Ate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Local).ToUniversalTime();
+            _relatorio = await ApiRelatorios.ConsultarVendasAsync(_filtros.FilialId, deUtc, ateUtc);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = ex.Message; }
+        finally { _consultando = false; }
+    }
+
+    private static string FormatarMoeda(decimal valor) => valor.ToString("C2", CulturaBrasileira);
+    private static string NomeFormaPagamento(int forma) => forma switch { 1 => "Dinheiro", 2 => "PIX", 3 => "Crédito", 4 => "Débito", _ => "Outro" };
+
+    private sealed class FiltrosRelatorio
+    {
+        public Guid FilialId { get; set; }
+        public DateOnly De { get; set; }
+        public DateOnly Ate { get; set; }
+    }
+}

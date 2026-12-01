@@ -21,6 +21,7 @@ builder.Services.AddScoped<AutorizacaoPermissaoService>();
 builder.Services.AddScoped<EstoqueService>();
 builder.Services.AddScoped<ComercialService>();
 builder.Services.AddScoped<CaixaService>();
+builder.Services.AddScoped<RelatorioService>();
 builder.Services.AddScoped<PdvService>();
 builder.Services.AddScoped<ProvisionamentoInicialService>();
 builder.Services.AddScoped<ProvisionamentoAssinaturaLocalService>();
@@ -156,5 +157,6 @@ app.MapEstoqueEndpoints();
 app.MapComercialEndpoints();
 app.MapCaixaEndpoints();
 app.MapPdvEndpoints();
+app.MapRelatorioEndpoints();
 
 app.Run();

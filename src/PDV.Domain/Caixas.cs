@@ -68,6 +68,10 @@ public class Venda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
     public Guid OperadorId { get; set; }
     public StatusVenda Status { get; set; } = StatusVenda.EmAndamento;
     public DateTime IniciadaEmUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? FinalizadaEmUtc { get; set; }
+    public DateTime? CanceladaEmUtc { get; set; }
+    public Guid? CanceladaPorId { get; set; }
+    public string? JustificativaCancelamento { get; set; }
     public DateTime? SuspensaEmUtc { get; set; }
     public ICollection<ItemVenda> Itens { get; set; } = [];
 }
