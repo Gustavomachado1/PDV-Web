@@ -238,10 +238,10 @@ public sealed class CaixaService(
         Guid filialId, Guid caixaId, FecharCaixaRequest? request, CancellationToken ct)
     {
         var usuarioId = await ExigirAcessoAsync(filialId, "caixa.fechar", ct);
-        if (request is null || request.Dinheiro < 0 || request.Pix < 0 || request.Credito < 0 || request.Debito < 0 ||
+        if (request is null || request.Dinheiro < 0 ||
             new[] { request.Dinheiro, request.Pix, request.Credito, request.Debito }.Any(x =>
-                x > 999999999999m || decimal.Round(x, 2) != x) || request.Justificativa?.Length > 500)
-            throw CaixaException.Validacao("Informe valores não negativos com até duas casas decimais e justificativa de até 500 caracteres.");
+                Math.Abs(x) > 999999999999m || decimal.Round(x, 2) != x) || request.Justificativa?.Length > 500)
+            throw CaixaException.Validacao("Informe dinheiro não negativo, valores por forma com até duas casas decimais e justificativa de até 500 caracteres.");
         await using var transacao = db.Database.IsRelational()
             ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
         var operacao = await ObterOperacaoDoOperadorAsync(filialId, caixaId, usuarioId, ct);
@@ -255,10 +255,18 @@ public sealed class CaixaService(
             .Select(x => x.Id).ToListAsync(ct);
         var pagamentos = await db.PagamentosVenda.AsNoTracking()
             .Where(x => vendasFinalizadas.Contains(x.VendaId)).ToListAsync(ct);
+        var devolucoesEmOutraOperacao = await (from devolucao in db.DevolucoesVendas.AsNoTracking()
+                                                join venda in db.Vendas.AsNoTracking() on devolucao.VendaId equals venda.Id
+                                                join pagamento in db.PagamentosDevolucoesVendas.AsNoTracking()
+                                                    on devolucao.Id equals pagamento.DevolucaoVendaId
+                                                where devolucao.OperacaoCaixaId == operacao.Id && venda.OperacaoCaixaId != operacao.Id
+                                                group pagamento by pagamento.Forma into g
+                                                select new { Forma = g.Key, Valor = g.Sum(p => p.Valor) })
+            .ToDictionaryAsync(x => x.Forma, x => x.Valor, ct);
         var movimentos = await db.MovimentacoesCaixa.AsNoTracking()
             .Where(x => x.OperacaoCaixaId == operacao.Id).ToListAsync(ct);
         decimal Total(FormaPagamento forma) => pagamentos.Where(x => x.Forma == forma)
-            .Sum(x => x.Estorno ? -x.Valor : x.Valor);
+            .Sum(x => x.Estorno ? -x.Valor : x.Valor) - devolucoesEmOutraOperacao.GetValueOrDefault(forma);
         var dinheiroEsperado = operacao.ValorInicial + Total(FormaPagamento.Dinheiro) +
             movimentos.Where(x => x.Tipo == TipoMovimentacaoCaixa.Suprimento).Sum(x => x.Valor) -
             movimentos.Where(x => x.Tipo == TipoMovimentacaoCaixa.Sangria).Sum(x => x.Valor);

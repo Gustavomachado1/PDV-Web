@@ -15,6 +15,7 @@ public class PoliticaDevolucao : EntidadeBase, IEmpresaScoped, IAuditavel
     public Guid EmpresaId { get; set; }
     public int PrazoDias { get; set; } = 30;
     public bool PermiteForaDoPrazo { get; set; }
+    public bool PermiteAposFechamento { get; set; }
 }
 
 public class DevolucaoVenda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel

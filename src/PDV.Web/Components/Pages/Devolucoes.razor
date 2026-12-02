@@ -1,10 +1,11 @@
 @page "/devolucoes"
 @using PDV.Web.Autenticacao
 @inject PdvApiClient Api
+@inject CaixaApiClient ApiCaixas
 
 <PageTitle>Devoluções</PageTitle>
 <h1 class="mb-4">Devoluções</h1>
-<div class="alert alert-info">A venda precisa estar dentro do prazo da empresa e o caixa original deve continuar aberto. Faça a devolução financeira ao cliente antes de confirmar.</div>
+<div class="alert alert-info">A venda precisa estar dentro do prazo da empresa. Se o caixa original estiver fechado, a política deve permitir e a devolução será lançada em outro caixa aberto da mesma filial.</div>
 @if (_erro is not null) { <div class="alert alert-danger" role="alert">@_erro</div> }
 @if (_resultado is not null) { <div class="alert alert-success" role="status">Devolução registrada. Total: @_resultado.Total.ToString("C2").</div> }
 @if (_motivos?.PodeGerenciar == true)
@@ -27,6 +28,7 @@
     <section class="card mb-4"><div class="card-body"><h2 class="h5">Política de devolução</h2>
         <div class="row g-3 align-items-end"><div class="col-md-3"><label class="form-label">Prazo padrão (dias)</label><input type="number" min="1" max="365" class="form-control" @bind="_prazoDias" /></div>
             <div class="col-md-6"><div class="form-check"><input id="devolucao-fora-prazo" class="form-check-input" type="checkbox" @bind="_permiteForaDoPrazo" /><label class="form-check-label" for="devolucao-fora-prazo">Permitir devoluções fora do prazo mediante autorização e justificativa</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input id="devolucao-caixa-fechado" class="form-check-input" type="checkbox" @bind="_permiteAposFechamento" /><label class="form-check-label" for="devolucao-caixa-fechado">Permitir devolução após fechar o caixa original</label></div></div>
             <div class="col-md-3"><button class="btn btn-outline-primary" @onclick="SalvarPoliticaAsync">Salvar política</button></div></div>
     </div></section>
 }
@@ -38,6 +40,19 @@
 {
     <section class="card"><div class="card-body">
         <h2 class="h5">Venda @_venda.VendaId</h2><p>Concluída em @_venda.FinalizadaEmUtc.ToLocalTime().ToString("g").</p>
+        @if (_venda.CaixaOriginalAberto)
+        {
+            <p>Esta devolução será lançada no caixa original, que continua aberto.</p>
+        }
+        else
+        {
+            <div class="mb-3"><label class="form-label" for="devolucao-caixa">Caixa aberto para registrar a devolução</label>
+                <select id="devolucao-caixa" class="form-select" @bind="_operacaoDevolucaoId"><option value="">Selecione um caixa aberto</option>
+                    @foreach (var caixa in _caixasAbertos) { <option value="@caixa.OperacaoId">@caixa.Codigo — @caixa.Nome (@caixa.OperadorNome)</option> }
+                </select>
+            </div>
+            @if (_caixasAbertos.Count == 0) { <div class="alert alert-warning">Não há caixas abertos nesta filial para registrar a devolução.</div> }
+        }
         @if (_venda.ForaDoPrazo && !_venda.PodeAutorizarForaDoPrazo) { <div class="alert alert-warning">Esta venda está fora do prazo e seu usuário não tem a permissão específica para autorizar a devolução.</div> }
         <div class="table-responsive"><table class="table align-middle"><thead><tr><th>Produto</th><th>Vendida</th><th>Já devolvida</th><th>Devolver</th><th>Destino</th></tr></thead><tbody>
         @foreach (var item in _venda.Itens)
@@ -61,7 +76,10 @@
     private string _justificativaForaDoPrazo = "";
     private int _prazoDias = 30;
     private bool _permiteForaDoPrazo;
+    private bool _permiteAposFechamento;
     private Guid? _motivoId, _motivoEditando;
+    private Guid? _operacaoDevolucaoId;
+    private IReadOnlyList<CaixaApiClient.CaixaDto> _caixasAbertos = [];
     private PdvApiClient.MotivosDevolucaoDto? _motivos;
     private PdvApiClient.DevolucaoVendaDto? _venda;
     private PdvApiClient.DevolucaoConcluidaDto? _resultado;
@@ -72,7 +90,7 @@
     protected override async Task OnInitializedAsync() => await CarregarMotivosAsync();
     private async Task CarregarMotivosAsync()
     {
-        try { _motivos = await Api.ListarMotivosDevolucaoAsync(); _prazoDias = _motivos.PrazoDias; _permiteForaDoPrazo = _motivos.PermiteForaDoPrazo; }
+        try { _motivos = await Api.ListarMotivosDevolucaoAsync(); _prazoDias = _motivos.PrazoDias; _permiteForaDoPrazo = _motivos.PermiteForaDoPrazo; _permiteAposFechamento = _motivos.PermiteAposFechamento; }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
     }
     private async Task BuscarAsync()
@@ -83,6 +101,10 @@
         try
         {
             _venda = await Api.ObterVendaParaDevolucaoAsync(vendaId);
+            _caixasAbertos = (await ApiCaixas.ListarAsync(_venda.FilialId)).Where(x => x.Aberto && x.OperacaoId is not null).ToArray();
+            _operacaoDevolucaoId = _venda.CaixaOriginalAberto
+                ? _venda.OperacaoCaixaOriginalId
+                : _caixasAbertos.FirstOrDefault()?.OperacaoId;
             foreach (var item in _venda.Itens) { _quantidades[item.ItemVendaId] = 0m; _destinos[item.ItemVendaId] = 1; }
         }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
@@ -92,12 +114,12 @@
     {
         if (_venda is null) return;
         var itens = _quantidades.Where(x => x.Value > 0).Select(x => new PdvApiClient.ItemDevolucaoRequest(x.Key, x.Value, _destinos[x.Key])).ToArray();
-        if (itens.Length == 0 || _motivoId is null || (_venda.ForaDoPrazo && string.IsNullOrWhiteSpace(_justificativaForaDoPrazo))) { _erro = "Informe itens, motivo e a justificativa exigida para devolução fora do prazo."; return; }
+        if (itens.Length == 0 || _motivoId is null || _operacaoDevolucaoId is null || (_venda.ForaDoPrazo && string.IsNullOrWhiteSpace(_justificativaForaDoPrazo))) { _erro = "Informe itens, caixa, motivo e a justificativa exigida para devolução fora do prazo."; return; }
         _salvando = true; _erro = null;
         try
         {
-            _resultado = await Api.RegistrarDevolucaoAsync(_venda.VendaId, _motivoId.Value, itens, _confirmouEstorno, _justificativaForaDoPrazo);
-            _venda = null; _motivoId = null; _confirmouEstorno = false; _justificativaForaDoPrazo = "";
+            _resultado = await Api.RegistrarDevolucaoAsync(_venda.VendaId, _motivoId.Value, _operacaoDevolucaoId.Value, itens, _confirmouEstorno, _justificativaForaDoPrazo);
+            _venda = null; _motivoId = null; _operacaoDevolucaoId = null; _confirmouEstorno = false; _justificativaForaDoPrazo = "";
         }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
         finally { _salvando = false; }
@@ -116,7 +138,7 @@
     }
     private async Task SalvarPoliticaAsync()
     {
-        try { await Api.SalvarPoliticaDevolucaoAsync(_prazoDias, _permiteForaDoPrazo); _erro = null; await CarregarMotivosAsync(); }
+        try { await Api.SalvarPoliticaDevolucaoAsync(_prazoDias, _permiteForaDoPrazo, _permiteAposFechamento); _erro = null; await CarregarMotivosAsync(); }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
     }
 }

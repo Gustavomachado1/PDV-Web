@@ -381,6 +381,7 @@ internal class PoliticaDevolucaoConfig : IEntityTypeConfiguration<PoliticaDevolu
     {
         b.Property(x => x.PrazoDias).IsRequired();
         b.Property(x => x.PermiteForaDoPrazo).IsRequired();
+        b.Property(x => x.PermiteAposFechamento).IsRequired();
         b.HasIndex(x => x.EmpresaId).IsUnique();
         b.ToTable(t => t.HasCheckConstraint("CK_PoliticasDevolucao_PrazoDias", "[PrazoDias] BETWEEN 1 AND 365"));
     }
