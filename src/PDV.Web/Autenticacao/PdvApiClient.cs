@@ -66,6 +66,8 @@ public sealed class PdvApiClient(
         => GetAsync<IReadOnlyList<CompraClienteDto>>($"api/clientes/{id}/historico", ct);
     public Task<DevolucaoVendaDto> ObterVendaParaDevolucaoAsync(Guid id, CancellationToken ct = default)
         => GetAsync<DevolucaoVendaDto>($"api/devolucoes/vendas/{id}", ct);
+    public Task<HistoricoDevolucoesVendaDto> HistoricoDevolucoesAsync(Guid vendaId, CancellationToken ct = default)
+        => GetAsync<HistoricoDevolucoesVendaDto>($"api/devolucoes/vendas/{vendaId}/historico", ct);
     public Task<DevolucaoConcluidaDto> RegistrarDevolucaoAsync(Guid id, Guid motivoId, Guid operacaoCaixaId,
         IReadOnlyList<ItemDevolucaoRequest> itens, bool confirmou, string? justificativaForaDoPrazo, CancellationToken ct = default)
         => SendAsync<DevolucaoConcluidaDto>(HttpMethod.Post, $"api/devolucoes/vendas/{id}",
@@ -149,6 +151,17 @@ public sealed class PdvApiClient(
     public sealed record RegistrarDevolucaoRequest(Guid MotivoDevolucaoId, Guid OperacaoCaixaId,
         IReadOnlyList<ItemDevolucaoRequest> Itens, bool ConfirmouEstornoFinanceiro, string? JustificativaForaDoPrazo);
     public sealed record DevolucaoConcluidaDto(Guid DevolucaoId, decimal Total, DateTime DevolvidaEmUtc);
+    public sealed record HistoricoDevolucoesVendaDto(
+        Guid VendaId, Guid FilialId, IReadOnlyList<RegistroHistoricoDevolucaoDto> Devolucoes);
+    public sealed record RegistroHistoricoDevolucaoDto(
+        Guid DevolucaoId, Guid OperacaoCaixaId, Guid UsuarioId, string Motivo,
+        DateTime DevolvidaEmUtc, bool ForaDoPrazo, string? JustificativaForaDoPrazo,
+        decimal Total, IReadOnlyList<ItemHistoricoDevolucaoDto> Itens,
+        IReadOnlyList<PagamentoHistoricoDevolucaoDto> Pagamentos);
+    public sealed record ItemHistoricoDevolucaoDto(
+        Guid ProdutoId, string Descricao, decimal Quantidade, decimal PrecoUnitario,
+        decimal Subtotal, int Destino);
+    public sealed record PagamentoHistoricoDevolucaoDto(int Forma, decimal Valor);
     public sealed record MotivoDevolucaoDto(Guid Id, string Nome, bool Padrao, bool Ativo);
     public sealed record MotivosDevolucaoDto(IReadOnlyList<MotivoDevolucaoDto> Motivos, bool PodeGerenciar,
         int PrazoDias, bool PermiteForaDoPrazo, bool PermiteAposFechamento, bool PodeGerenciarPolitica);

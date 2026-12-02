@@ -70,6 +70,32 @@
         <button class="btn btn-danger" @onclick="ConfirmarAsync" disabled="@(_salvando || !_confirmouEstorno || (_venda.ForaDoPrazo && !_venda.PodeAutorizarForaDoPrazo))">@(_salvando ? "Registrando..." : "Registrar devolução")</button>
     </div></section>
 }
+@if (_historico is not null)
+{
+    <section class="card mt-4"><div class="card-body">
+        <h2 class="h5">Histórico de devoluções da venda</h2>
+        @if (_historico.Devolucoes.Count == 0)
+        {
+            <p class="text-muted mb-0">Nenhuma devolução registrada para esta venda.</p>
+        }
+        else
+        {
+            @foreach (var devolucao in _historico.Devolucoes)
+            {
+                <article class="border rounded p-3 mb-3">
+                    <div class="d-flex justify-content-between"><strong>@devolucao.Motivo</strong><span>@devolucao.DevolvidaEmUtc.ToLocalTime().ToString("g")</span></div>
+                    <div class="small text-muted">Operação @devolucao.OperacaoCaixaId · Usuário @devolucao.UsuarioId · Total @devolucao.Total.ToString("C2")</div>
+                    @if (devolucao.ForaDoPrazo)
+                    {
+                        <p class="mt-2 mb-2"><strong>Fora do prazo.</strong> @devolucao.JustificativaForaDoPrazo</p>
+                    }
+                    <ul class="mb-2">@foreach (var item in devolucao.Itens) { <li>@item.Descricao: @item.Quantidade.ToString("0.######") — @item.Subtotal.ToString("C2") (@(item.Destino == 1 ? "retornar ao estoque" : "descartar"))</li> }</ul>
+                    <div class="small">Pagamentos devolvidos: @string.Join(", ", devolucao.Pagamentos.Select(x => $"{NomeFormaPagamento(x.Forma)} {x.Valor.ToString("C2")}"))</div>
+                </article>
+            }
+        }
+    </div></section>
+}
 
 @code {
     private string _vendaIdTexto = "", _nomeMotivo = "";
@@ -82,6 +108,7 @@
     private IReadOnlyList<CaixaApiClient.CaixaDto> _caixasAbertos = [];
     private PdvApiClient.MotivosDevolucaoDto? _motivos;
     private PdvApiClient.DevolucaoVendaDto? _venda;
+    private PdvApiClient.HistoricoDevolucoesVendaDto? _historico;
     private PdvApiClient.DevolucaoConcluidaDto? _resultado;
     private readonly Dictionary<Guid, decimal> _quantidades = [];
     private readonly Dictionary<Guid, int> _destinos = [];
@@ -101,6 +128,7 @@
         try
         {
             _venda = await Api.ObterVendaParaDevolucaoAsync(vendaId);
+            _historico = await Api.HistoricoDevolucoesAsync(vendaId);
             _caixasAbertos = (await ApiCaixas.ListarAsync(_venda.FilialId)).Where(x => x.Aberto && x.OperacaoId is not null).ToArray();
             _operacaoDevolucaoId = _venda.CaixaOriginalAberto
                 ? _venda.OperacaoCaixaOriginalId
@@ -119,6 +147,7 @@
         try
         {
             _resultado = await Api.RegistrarDevolucaoAsync(_venda.VendaId, _motivoId.Value, _operacaoDevolucaoId.Value, itens, _confirmouEstorno, _justificativaForaDoPrazo);
+            _historico = await Api.HistoricoDevolucoesAsync(_venda.VendaId);
             _venda = null; _motivoId = null; _operacaoDevolucaoId = null; _confirmouEstorno = false; _justificativaForaDoPrazo = "";
         }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
@@ -141,4 +170,12 @@
         try { await Api.SalvarPoliticaDevolucaoAsync(_prazoDias, _permiteForaDoPrazo, _permiteAposFechamento); _erro = null; await CarregarMotivosAsync(); }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
     }
+    private static string NomeFormaPagamento(int forma) => forma switch
+    {
+        1 => "Dinheiro",
+        2 => "PIX",
+        3 => "Crédito",
+        4 => "Débito",
+        _ => "Outra"
+    };
 }

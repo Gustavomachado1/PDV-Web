@@ -94,6 +94,40 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
                 i.Quantidade, devolvidos.GetValueOrDefault(i.Id), i.PrecoUnitario)).ToArray(), foraDoPrazo, podeAutorizarForaDoPrazo);
     }
 
+    public async Task<HistoricoDevolucoesVendaDto> ListarHistoricoAsync(Guid vendaId, CancellationToken ct)
+    {
+        var (uid, _) = await ExigirPermissaoAsync(ct);
+        var venda = await db.Vendas.AsNoTracking().SingleOrDefaultAsync(x => x.Id == vendaId &&
+            x.Status == StatusVenda.Finalizada, ct)
+            ?? throw new DevolucaoException(404, "Venda finalizada não encontrada.");
+        if (!await db.UsuariosFiliais.AnyAsync(x => x.UsuarioId == uid && x.FilialId == venda.FilialId, ct))
+            throw new DevolucaoException(404, "Venda não encontrada.");
+
+        var devolucoes = await db.DevolucoesVendas.AsNoTracking()
+            .Where(x => x.VendaId == venda.Id)
+            .OrderByDescending(x => x.DevolvidaEmUtc)
+            .ToListAsync(ct);
+        var ids = devolucoes.Select(x => x.Id).ToArray();
+        var itens = await db.ItensDevolucoesVendas.AsNoTracking()
+            .Where(x => ids.Contains(x.DevolucaoVendaId)).ToListAsync(ct);
+        var pagamentos = await db.PagamentosDevolucoesVendas.AsNoTracking()
+            .Where(x => ids.Contains(x.DevolucaoVendaId)).ToListAsync(ct);
+        var registros = devolucoes.Select(devolucao =>
+        {
+            var itensDevolucao = itens.Where(x => x.DevolucaoVendaId == devolucao.Id)
+                .Select(x => new ItemHistoricoDevolucaoDto(x.ProdutoId, x.DescricaoProduto,
+                    x.Quantidade, x.PrecoUnitario, x.Subtotal, x.Destino)).ToArray();
+            var pagamentosDevolucao = pagamentos.Where(x => x.DevolucaoVendaId == devolucao.Id)
+                .Select(x => new PagamentoHistoricoDevolucaoDto(x.Forma, x.Valor)).ToArray();
+            return new RegistroHistoricoDevolucaoDto(
+                devolucao.Id, devolucao.OperacaoCaixaId, devolucao.UsuarioId, devolucao.Motivo,
+                devolucao.DevolvidaEmUtc, devolucao.ForaDoPrazo,
+                devolucao.JustificativaForaDoPrazo, itensDevolucao.Sum(x => x.Subtotal),
+                itensDevolucao, pagamentosDevolucao);
+        }).ToArray();
+        return new HistoricoDevolucoesVendaDto(venda.Id, venda.FilialId, registros);
+    }
+
     public async Task<DevolucaoConcluidaDto> RegistrarAsync(Guid vendaId, RegistrarDevolucaoRequest? request, CancellationToken ct)
     {
         var (uid, empresaId) = await ExigirPermissaoAsync(ct);
@@ -277,4 +311,15 @@ public sealed record DevolucaoVendaDto(Guid VendaId, DateTime FinalizadaEmUtc, G
     Guid OperacaoCaixaOriginalId, bool CaixaOriginalAberto, bool PermiteAposFechamento,
     IReadOnlyList<ItemDevolucaoDto> Itens, bool ForaDoPrazo, bool PodeAutorizarForaDoPrazo);
 public sealed record DevolucaoConcluidaDto(Guid DevolucaoId, decimal Total, DateTime DevolvidaEmUtc);
+public sealed record HistoricoDevolucoesVendaDto(
+    Guid VendaId, Guid FilialId, IReadOnlyList<RegistroHistoricoDevolucaoDto> Devolucoes);
+public sealed record RegistroHistoricoDevolucaoDto(
+    Guid DevolucaoId, Guid OperacaoCaixaId, Guid UsuarioId, string Motivo,
+    DateTime DevolvidaEmUtc, bool ForaDoPrazo, string? JustificativaForaDoPrazo,
+    decimal Total, IReadOnlyList<ItemHistoricoDevolucaoDto> Itens,
+    IReadOnlyList<PagamentoHistoricoDevolucaoDto> Pagamentos);
+public sealed record ItemHistoricoDevolucaoDto(
+    Guid ProdutoId, string Descricao, decimal Quantidade, decimal PrecoUnitario,
+    decimal Subtotal, DestinoItemDevolvido Destino);
+public sealed record PagamentoHistoricoDevolucaoDto(FormaPagamento Forma, decimal Valor);
 public sealed class DevolucaoException(int statusCode, string message) : Exception(message) { public int StatusCode { get; } = statusCode; }

@@ -16,6 +16,8 @@ public static class DevolucaoEndpoints
             await Executar(() => s.SalvarMotivoAsync(request with { Id = id }, ct)));
         api.MapGet("/vendas/{vendaId:guid}", async (Guid vendaId, DevolucaoService s, CancellationToken ct) =>
             await Executar(() => s.ObterVendaAsync(vendaId, ct)));
+        api.MapGet("/vendas/{vendaId:guid}/historico", async (Guid vendaId, DevolucaoService s, CancellationToken ct) =>
+            await Executar(() => s.ListarHistoricoAsync(vendaId, ct)));
         api.MapPost("/vendas/{vendaId:guid}", async (Guid vendaId, RegistrarDevolucaoRequest request, DevolucaoService s, CancellationToken ct) =>
             await Executar(() => s.RegistrarAsync(vendaId, request, ct)));
         return endpoints;
