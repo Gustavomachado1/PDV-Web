@@ -84,7 +84,8 @@
             {
                 <article class="border rounded p-3 mb-3">
                     <div class="d-flex justify-content-between"><strong>@devolucao.Motivo</strong><span>@devolucao.DevolvidaEmUtc.ToLocalTime().ToString("g")</span></div>
-                    <div class="small text-muted">Operação @devolucao.OperacaoCaixaId · Usuário @devolucao.UsuarioId · Total @devolucao.Total.ToString("C2")</div>
+                    <div class="small text-muted">Caixa @devolucao.CaixaCodigo — @devolucao.CaixaNome · Operador @(devolucao.UsuarioNome ?? devolucao.UsuarioId.ToString()) · Total @devolucao.Total.ToString("C2")</div>
+                    <div class="small text-muted">Operação @devolucao.OperacaoCaixaId · Devolução @devolucao.DevolucaoId</div>
                     @if (devolucao.ForaDoPrazo)
                     {
                         <p class="mt-2 mb-2"><strong>Fora do prazo.</strong> @devolucao.JustificativaForaDoPrazo</p>

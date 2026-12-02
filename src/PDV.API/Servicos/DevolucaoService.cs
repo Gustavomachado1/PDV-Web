@@ -112,15 +112,28 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
             .Where(x => ids.Contains(x.DevolucaoVendaId)).ToListAsync(ct);
         var pagamentos = await db.PagamentosDevolucoesVendas.AsNoTracking()
             .Where(x => ids.Contains(x.DevolucaoVendaId)).ToListAsync(ct);
+        var operacaoIds = devolucoes.Select(x => x.OperacaoCaixaId).Distinct().ToArray();
+        var caixas = await (from operacao in db.OperacoesCaixa.AsNoTracking()
+                            join caixa in db.Caixas.AsNoTracking() on operacao.CaixaId equals caixa.Id
+                            where operacaoIds.Contains(operacao.Id)
+                            select new { operacao.Id, caixa.Codigo, caixa.Nome })
+            .ToDictionaryAsync(x => x.Id, ct);
+        var usuarioIds = devolucoes.Select(x => x.UsuarioId).Distinct().ToArray();
+        var usuarios = await db.Usuarios.AsNoTracking().Where(x => usuarioIds.Contains(x.Id))
+            .Select(x => new { x.Id, x.Nome }).ToDictionaryAsync(x => x.Id, ct);
         var registros = devolucoes.Select(devolucao =>
         {
+            if (!caixas.TryGetValue(devolucao.OperacaoCaixaId, out var caixa))
+                throw new DevolucaoException(409, "O caixa vinculado a uma devolução histórica não foi encontrado.");
+            usuarios.TryGetValue(devolucao.UsuarioId, out var usuario);
             var itensDevolucao = itens.Where(x => x.DevolucaoVendaId == devolucao.Id)
                 .Select(x => new ItemHistoricoDevolucaoDto(x.ProdutoId, x.DescricaoProduto,
                     x.Quantidade, x.PrecoUnitario, x.Subtotal, x.Destino)).ToArray();
             var pagamentosDevolucao = pagamentos.Where(x => x.DevolucaoVendaId == devolucao.Id)
                 .Select(x => new PagamentoHistoricoDevolucaoDto(x.Forma, x.Valor)).ToArray();
             return new RegistroHistoricoDevolucaoDto(
-                devolucao.Id, devolucao.OperacaoCaixaId, devolucao.UsuarioId, devolucao.Motivo,
+                devolucao.Id, devolucao.OperacaoCaixaId, caixa.Codigo, caixa.Nome,
+                devolucao.UsuarioId, usuario?.Nome, devolucao.Motivo,
                 devolucao.DevolvidaEmUtc, devolucao.ForaDoPrazo,
                 devolucao.JustificativaForaDoPrazo, itensDevolucao.Sum(x => x.Subtotal),
                 itensDevolucao, pagamentosDevolucao);
@@ -314,7 +327,8 @@ public sealed record DevolucaoConcluidaDto(Guid DevolucaoId, decimal Total, Date
 public sealed record HistoricoDevolucoesVendaDto(
     Guid VendaId, Guid FilialId, IReadOnlyList<RegistroHistoricoDevolucaoDto> Devolucoes);
 public sealed record RegistroHistoricoDevolucaoDto(
-    Guid DevolucaoId, Guid OperacaoCaixaId, Guid UsuarioId, string Motivo,
+    Guid DevolucaoId, Guid OperacaoCaixaId, string CaixaCodigo, string CaixaNome,
+    Guid UsuarioId, string? UsuarioNome, string Motivo,
     DateTime DevolvidaEmUtc, bool ForaDoPrazo, string? JustificativaForaDoPrazo,
     decimal Total, IReadOnlyList<ItemHistoricoDevolucaoDto> Itens,
     IReadOnlyList<PagamentoHistoricoDevolucaoDto> Pagamentos);

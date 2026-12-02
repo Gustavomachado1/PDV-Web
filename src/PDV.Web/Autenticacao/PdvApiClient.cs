@@ -154,7 +154,8 @@ public sealed class PdvApiClient(
     public sealed record HistoricoDevolucoesVendaDto(
         Guid VendaId, Guid FilialId, IReadOnlyList<RegistroHistoricoDevolucaoDto> Devolucoes);
     public sealed record RegistroHistoricoDevolucaoDto(
-        Guid DevolucaoId, Guid OperacaoCaixaId, Guid UsuarioId, string Motivo,
+        Guid DevolucaoId, Guid OperacaoCaixaId, string CaixaCodigo, string CaixaNome,
+        Guid UsuarioId, string? UsuarioNome, string Motivo,
         DateTime DevolvidaEmUtc, bool ForaDoPrazo, string? JustificativaForaDoPrazo,
         decimal Total, IReadOnlyList<ItemHistoricoDevolucaoDto> Itens,
         IReadOnlyList<PagamentoHistoricoDevolucaoDto> Pagamentos);

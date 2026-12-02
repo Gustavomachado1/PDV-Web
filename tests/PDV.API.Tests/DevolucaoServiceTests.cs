@@ -41,7 +41,10 @@ public class DevolucaoServiceTests
         var registro = Assert.Single(historico.Devolucoes);
         Assert.Equal(devolucao.DevolucaoId, registro.DevolucaoId);
         Assert.Equal(contexto.OperacaoAberta.Id, registro.OperacaoCaixaId);
+        Assert.Equal("02", registro.CaixaCodigo);
+        Assert.Equal("Caixa atual", registro.CaixaNome);
         Assert.Equal(contexto.Usuario.Id, registro.UsuarioId);
+        Assert.Equal("Operador", registro.UsuarioNome);
         Assert.Equal("Produto com defeito", registro.Motivo);
         Assert.Equal(10m, registro.Total);
         Assert.Equal(10m, Assert.Single(registro.Pagamentos).Valor);
