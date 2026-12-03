@@ -1,4 +1,4 @@
-[# 01 — Visão do Produto
+# 01 — Visão do Produto
 
 ## 1. Identificação
 
