@@ -174,6 +174,64 @@ public class DevolucaoServiceTests
     }
 
     [Fact]
+    public async Task DevolucaoPodeEmitirValeTrocaNumericoComValidadePadrao()
+    {
+        await using var contexto = await CriarContextoAsync(permiteAposFechamento: true);
+
+        var resultado = await contexto.Servico.RegistrarAsync(
+            contexto.Venda.Id,
+            new RegistrarDevolucaoRequest(
+                contexto.Motivo.Id,
+                contexto.OperacaoAberta.Id,
+                [new ItemDevolucaoSolicitado(contexto.ItemVenda.Id, 1m, DestinoItemDevolvido.ReintegrarEstoque)],
+                ConfirmouEstornoFinanceiro: true,
+                GerarValeTroca: true),
+            CancellationToken.None);
+
+        var vale = await contexto.Db.ValesTroca.SingleAsync();
+        Assert.Equal(resultado.CodigoValeTroca, vale.Codigo);
+        Assert.Matches("^[0-9]{16}$", vale.Codigo);
+        Assert.Equal(10m, vale.Saldo);
+        Assert.Equal(180, (vale.ValidoAteUtc - vale.EmitidoEmUtc).Days);
+        Assert.Equal(TipoMovimentoValeTroca.Emissao,
+            (await contexto.Db.MovimentosValesTroca.SingleAsync()).Tipo);
+        Assert.Equal(FormaPagamento.ValeTroca,
+            (await contexto.Db.PagamentosDevolucoesVendas.SingleAsync()).Forma);
+    }
+
+    [Fact]
+    public async Task DevolucaoParcialDeVendaPagaComValeRestauraSaldoAoValeOriginal()
+    {
+        await using var contexto = await CriarContextoAsync(permiteAposFechamento: true);
+        var pagamentoOriginal = await contexto.Db.PagamentosVenda.SingleAsync();
+        var vale = new ValeTroca
+        {
+            EmpresaId = contexto.Venda.EmpresaId,
+            FilialEmissaoId = contexto.Venda.FilialId,
+            DevolucaoVendaId = Guid.NewGuid(),
+            Codigo = "2222333344445555",
+            Saldo = 0m,
+            EmitidoEmUtc = DateTime.UtcNow.AddDays(-1),
+            ValidoAteUtc = DateTime.UtcNow.AddDays(179),
+            Situacao = SituacaoValeTroca.Utilizado
+        };
+        contexto.Db.ValesTroca.Add(vale);
+        pagamentoOriginal.Forma = FormaPagamento.ValeTroca;
+        pagamentoOriginal.ValeTrocaId = vale.Id;
+        await contexto.Db.SaveChangesAsync();
+
+        await contexto.Servico.RegistrarAsync(
+            contexto.Venda.Id, CriarSolicitacao(contexto), CancellationToken.None);
+
+        Assert.Equal(10m, vale.Saldo);
+        Assert.Equal(SituacaoValeTroca.Disponivel, vale.Situacao);
+        var movimento = Assert.Single(await contexto.Db.MovimentosValesTroca.ToListAsync());
+        Assert.Equal(TipoMovimentoValeTroca.RestauracaoDevolucao, movimento.Tipo);
+        Assert.Equal(10m, movimento.Valor);
+        Assert.Equal(vale.Id, (await contexto.Db.PagamentosDevolucoesVendas.SingleAsync()).ValeTrocaId);
+    }
+
+    [Fact]
     public async Task DevolucaoComCreditoExigeClienteIdentificado()
     {
         await using var contexto = await CriarContextoAsync(permiteAposFechamento: true);
@@ -450,7 +508,8 @@ public class DevolucaoServiceTests
         });
         await db.SaveChangesAsync();
 
-        var service = new DevolucaoService(db, usuarioAtual, new AutorizacaoPermissaoService(db));
+        var service = new DevolucaoService(
+            db, usuarioAtual, new AutorizacaoPermissaoService(db), new ValeTrocaService(db));
         return new ContextoTeste(db, usuario, venda, itemVenda, motivo, operacaoAberta, service);
     }
 

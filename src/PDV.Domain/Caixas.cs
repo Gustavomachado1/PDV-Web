@@ -136,7 +136,7 @@ public class ItemVenda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
     public string? JustificativaRemocao { get; set; }
 }
 
-public enum FormaPagamento { Dinheiro = 1, Pix = 2, Credito = 3, Debito = 4, CreditoCliente = 5 }
+public enum FormaPagamento { Dinheiro = 1, Pix = 2, Credito = 3, Debito = 4, CreditoCliente = 5, ValeTroca = 6 }
 
 /// <summary>Pagamento registrado para uma venda finalizada.</summary>
 public class PagamentoVenda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
@@ -148,4 +148,5 @@ public class PagamentoVenda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAudi
     public decimal Valor { get; set; }
     public decimal? ValorRecebido { get; set; }
     public bool Estorno { get; set; }
+    public Guid? ValeTrocaId { get; set; }
 }

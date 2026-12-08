@@ -209,6 +209,159 @@ public class PdvServiceTests
     }
 
     [Fact]
+    public async Task UsoParcialDoValeEmiteSaldoComValidadeOriginalECancelamentoRestauraValeOrigem()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 2m);
+        var vendaId = (await contexto.Pdv.ObterCarrinhoAsync(contexto.Caixa.Id, CancellationToken.None)).VendaId!.Value;
+        var validadeOriginal = DateTime.UtcNow.AddDays(90);
+        var vale = new ValeTroca
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialEmissaoId = contexto.Filial.Id,
+            DevolucaoVendaId = Guid.NewGuid(),
+            Codigo = "1234567890123456",
+            Saldo = 6m,
+            EmitidoEmUtc = DateTime.UtcNow.AddDays(-90),
+            ValidoAteUtc = validadeOriginal
+        };
+        contexto.Db.ValesTroca.Add(vale);
+        contexto.Db.ConfiguracoesPagamentoFiliais.Add(new ConfiguracaoPagamentoFilial
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            PermitePagamentoDividido = true
+        });
+        await contexto.Db.SaveChangesAsync();
+
+        var solicitacao = new FinalizarVendaPdvRequest(
+            [
+                new PagamentoPdvRequest(FormaPagamento.ValeTroca, 4m, null, vale.Codigo),
+                new PagamentoPdvRequest(FormaPagamento.Dinheiro, 6m, null)
+            ],
+            VendaId: vendaId);
+        var finalizacao = await contexto.Pdv.FinalizarVendaAsync(
+            contexto.Caixa.Id, solicitacao, CancellationToken.None);
+
+        var novoVale = Assert.Single(await contexto.Db.ValesTroca
+            .Where(x => x.ValeOrigemId == vale.Id).ToListAsync());
+        Assert.NotEqual(vale.Codigo, novoVale.Codigo);
+        Assert.Equal(2m, novoVale.Saldo);
+        Assert.Equal(validadeOriginal, novoVale.ValidoAteUtc);
+        Assert.Equal(0m, vale.Saldo);
+        Assert.Contains(finalizacao.ValesTrocaEmitidos, x => x.Codigo == novoVale.Codigo);
+        var finalizacaoRepetida = await contexto.Pdv.FinalizarVendaAsync(
+            contexto.Caixa.Id, solicitacao, CancellationToken.None);
+        Assert.Equal(finalizacao.VendaId, finalizacaoRepetida.VendaId);
+        Assert.Equal(novoVale.Codigo, Assert.Single(finalizacaoRepetida.ValesTrocaEmitidos).Codigo);
+        Assert.Single(await contexto.Db.MovimentosValesTroca
+            .Where(x => x.Tipo == TipoMovimentoValeTroca.Utilizacao).ToListAsync());
+        var tentativaDivergente = solicitacao with
+        {
+            Pagamentos =
+            [
+                new PagamentoPdvRequest(FormaPagamento.ValeTroca, 3m, null, vale.Codigo),
+                new PagamentoPdvRequest(FormaPagamento.Dinheiro, 7m, null)
+            ]
+        };
+        var conflito = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.FinalizarVendaAsync(
+                contexto.Caixa.Id, tentativaDivergente, CancellationToken.None));
+        Assert.Equal(409, conflito.StatusCode);
+        Assert.Single(await contexto.Db.MovimentosValesTroca
+            .Where(x => x.Tipo == TipoMovimentoValeTroca.Utilizacao).ToListAsync());
+
+        await contexto.Pdv.CancelarVendaAsync(
+            contexto.Caixa.Id, finalizacao.VendaId,
+            new CancelarVendaPdvRequest("Cancelamento com restauração do vale", true),
+            CancellationToken.None);
+
+        Assert.Equal(4m, vale.Saldo);
+        Assert.Equal(SituacaoValeTroca.Disponivel, vale.Situacao);
+        Assert.Equal(2m, novoVale.Saldo);
+        Assert.Contains(await contexto.Db.MovimentosValesTroca.ToListAsync(),
+            x => x.Tipo == TipoMovimentoValeTroca.RestauracaoCancelamento &&
+                 x.ValeTrocaId == vale.Id && x.Valor == 4m);
+    }
+
+    [Fact]
+    public async Task FinalizacaoRejeitaValeVencidoSemConsumirSaldo()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 2m);
+        var vale = new ValeTroca
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialEmissaoId = contexto.Filial.Id,
+            DevolucaoVendaId = Guid.NewGuid(),
+            Codigo = "9876543210987654",
+            Saldo = 10m,
+            EmitidoEmUtc = DateTime.UtcNow.AddDays(-200),
+            ValidoAteUtc = DateTime.UtcNow.AddSeconds(-1)
+        };
+        contexto.Db.ValesTroca.Add(vale);
+        await contexto.Db.SaveChangesAsync();
+
+        var erro = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.FinalizarVendaAsync(
+                contexto.Caixa.Id,
+                new FinalizarVendaPdvRequest(
+                    [new PagamentoPdvRequest(FormaPagamento.ValeTroca, 10m, null, vale.Codigo)]),
+                CancellationToken.None));
+
+        Assert.Equal(409, erro.StatusCode);
+        Assert.Equal(10m, vale.Saldo);
+        Assert.Empty(await contexto.Db.MovimentosValesTroca.ToListAsync());
+    }
+
+    [Fact]
+    public async Task PoliticaPodeBloquearUsoParcialDoValeTroca()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 2m);
+        var vale = new ValeTroca
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialEmissaoId = contexto.Filial.Id,
+            DevolucaoVendaId = Guid.NewGuid(),
+            Codigo = "1111222233334444",
+            Saldo = 15m,
+            EmitidoEmUtc = DateTime.UtcNow.AddDays(-1),
+            ValidoAteUtc = DateTime.UtcNow.AddDays(179)
+        };
+        contexto.Db.ValesTroca.Add(vale);
+        contexto.Db.PoliticasDevolucao.Add(new PoliticaDevolucao
+        {
+            EmpresaId = contexto.Empresa.Id,
+            PrazoDias = 30,
+            ValidadeValeTrocaDias = 180,
+            PermiteUsoParcialValeTroca = false,
+            LimiteValesTrocaPorVenda = 1
+        });
+        contexto.Db.ConfiguracoesPagamentoFiliais.Add(new ConfiguracaoPagamentoFilial
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            PermitePagamentoDividido = true
+        });
+        await contexto.Db.SaveChangesAsync();
+
+        var erro = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.FinalizarVendaAsync(
+                contexto.Caixa.Id,
+                new FinalizarVendaPdvRequest(
+                    [
+                        new PagamentoPdvRequest(FormaPagamento.ValeTroca, 5m, null, vale.Codigo),
+                        new PagamentoPdvRequest(FormaPagamento.Dinheiro, 5m, null)
+                    ]),
+                CancellationToken.None));
+
+        Assert.Equal(409, erro.StatusCode);
+        Assert.Equal(15m, vale.Saldo);
+        Assert.Empty(await contexto.Db.MovimentosValesTroca.ToListAsync());
+    }
+
+    [Fact]
     public async Task FinalizacaoComPagamentoDiferenteDoTotalFalhaSemAlterarVenda()
     {
         await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
@@ -516,7 +669,8 @@ public class PdvServiceTests
         var autenticacao = new AutenticacaoService(
             db, new PasswordHasher<Usuario>(), new EmpresaContextoLogin(),
             TimeProvider.System, NullLogger<AutenticacaoService>.Instance);
-        var service = new PdvService(db, usuarioAtual, new AutorizacaoPermissaoService(db), autenticacao);
+        var service = new PdvService(
+            db, usuarioAtual, new AutorizacaoPermissaoService(db), autenticacao, new ValeTrocaService(db));
         return new ContextoTeste(db, empresa, filial, caixa, service);
     }
 

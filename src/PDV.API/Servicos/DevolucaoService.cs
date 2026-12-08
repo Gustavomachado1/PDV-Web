@@ -6,7 +6,9 @@ using PDV.Infrastructure;
 
 namespace PDV.API.Servicos;
 
-public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, AutorizacaoPermissaoService autorizacao)
+public sealed class DevolucaoService(
+    PdvDbContext db, IUsuarioAtual atual, AutorizacaoPermissaoService autorizacao,
+    ValeTrocaService valesTroca)
 {
     public async Task<MotivosDevolucaoDto> ListarMotivosAsync(CancellationToken ct)
     {
@@ -21,14 +23,18 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
             .Select(x => new MotivoDevolucaoDto(x.Id, x.Nome, x.Padrao, x.Ativo)).ToListAsync(ct);
         var politica = await db.PoliticasDevolucao.AsNoTracking().SingleOrDefaultAsync(ct);
         return new MotivosDevolucaoDto(motivos, podeGerenciar, politica?.PrazoDias ?? 30,
-            politica?.PermiteForaDoPrazo ?? false, politica?.PermiteAposFechamento ?? false, podeGerenciarPolitica);
+            politica?.PermiteForaDoPrazo ?? false, politica?.PermiteAposFechamento ?? false,
+            politica?.ValidadeValeTrocaDias ?? 180, politica?.PermiteUsoParcialValeTroca ?? true,
+            politica?.LimiteValesTrocaPorVenda ?? 1, podeGerenciarPolitica);
     }
 
     public async Task<MotivosDevolucaoDto> SalvarPoliticaAsync(AtualizarPoliticaDevolucaoRequest? request, CancellationToken ct)
     {
         var (uid, empresaId) = await ExigirGerenciarPoliticaAsync(ct);
-        if (request is null || request.PrazoDias is < 1 or > 365)
-            throw new DevolucaoException(400, "O prazo deve ficar entre 1 e 365 dias.");
+        if (request is null || request.PrazoDias is < 1 or > 365 ||
+            request.ValidadeValeTrocaDias is < 1 or > 3650 ||
+            request.LimiteValesTrocaPorVenda is < 1 or > 4)
+            throw new DevolucaoException(400, "Informe prazos válidos e um limite de 1 a 4 vales-troca por venda.");
         var politica = await db.PoliticasDevolucao.SingleOrDefaultAsync(ct);
         if (politica is null)
         {
@@ -38,12 +44,17 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
         politica.PrazoDias = request.PrazoDias;
         politica.PermiteForaDoPrazo = request.PermiteForaDoPrazo;
         politica.PermiteAposFechamento = request.PermiteAposFechamento;
+        politica.ValidadeValeTrocaDias = request.ValidadeValeTrocaDias;
+        politica.PermiteUsoParcialValeTroca = request.PermiteUsoParcialValeTroca;
+        politica.LimiteValesTrocaPorVenda = request.LimiteValesTrocaPorVenda;
         await db.SaveChangesAsync(ct);
         var motivos = await db.MotivosDevolucao.AsNoTracking().OrderBy(x => x.Nome)
             .Select(x => new MotivoDevolucaoDto(x.Id, x.Nome, x.Padrao, x.Ativo)).ToListAsync(ct);
         var podeGerenciarMotivos = await autorizacao.TemPermissaoAsync(uid, "devolucao.motivos.gerenciar", ct);
         return new MotivosDevolucaoDto(motivos, podeGerenciarMotivos, politica.PrazoDias,
-            politica.PermiteForaDoPrazo, politica.PermiteAposFechamento, true);
+            politica.PermiteForaDoPrazo, politica.PermiteAposFechamento,
+            politica.ValidadeValeTrocaDias, politica.PermiteUsoParcialValeTroca,
+            politica.LimiteValesTrocaPorVenda, true);
     }
 
     public async Task<MotivoDevolucaoDto> SalvarMotivoAsync(MotivoDevolucaoRequest? request, CancellationToken ct)
@@ -197,13 +208,14 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
         if (total <= 0) throw new DevolucaoException(400, "O total da devolução precisa ser maior que zero.");
 
         var pagosOriginais = await db.PagamentosVenda.Where(x => x.VendaId == venda.Id && !x.Estorno)
-            .GroupBy(x => x.Forma).Select(g => new { Forma = g.Key, Valor = g.Sum(p => p.Valor) }).ToListAsync(ct);
+            .GroupBy(x => new { x.Forma, x.ValeTrocaId })
+            .Select(g => new { g.Key.Forma, g.Key.ValeTrocaId, Valor = g.Sum(p => p.Valor) }).ToListAsync(ct);
         var devolucoesPagamentoAnteriores = await (from pagamento in db.PagamentosDevolucoesVendas
                                                    join devolucaoAnterior in db.DevolucoesVendas on pagamento.DevolucaoVendaId equals devolucaoAnterior.Id
                                                    where devolucaoAnterior.VendaId == venda.Id
-                                                   group pagamento by pagamento.Forma into g
-                                                   select new { Forma = g.Key, Valor = g.Sum(p => p.Valor) })
-            .ToDictionaryAsync(x => x.Forma, x => x.Valor, ct);
+                                                   group pagamento by new { pagamento.Forma, pagamento.ValeTrocaId } into g
+                                                   select new { g.Key.Forma, g.Key.ValeTrocaId, Valor = g.Sum(p => p.Valor) })
+            .ToListAsync(ct);
         var devolucao = new DevolucaoVenda
         {
             EmpresaId = empresaId, FilialId = venda.FilialId, VendaId = venda.Id,
@@ -240,27 +252,53 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
             }
         }
 
-        if (request.GerarCreditoCliente)
+        if (request.GerarCreditoCliente && request.GerarValeTroca)
+            throw new DevolucaoException(400, "Escolha crédito no cadastro do cliente ou vale-troca, não ambos.");
+
+        if (request.GerarCreditoCliente || request.GerarValeTroca)
         {
-            if (venda.ClienteId is not Guid clienteId)
-                throw new DevolucaoException(400, "Identifique o cliente na venda original para gerar crédito.");
-            var cliente = await db.Clientes.SingleOrDefaultAsync(x => x.Id == clienteId && x.Ativo, ct)
-                ?? throw new DevolucaoException(404, "Cliente da venda não encontrado ou está inativo.");
-            var saldoAnterior = cliente.SaldoCredito;
-            cliente.SaldoCredito = decimal.Round(cliente.SaldoCredito + total, 2, MidpointRounding.AwayFromZero);
-            db.MovimentosCreditosClientes.Add(new MovimentoCreditoCliente
+            if (request.GerarCreditoCliente)
             {
-                EmpresaId = empresaId,
-                ClienteId = cliente.Id,
-                DevolucaoVendaId = devolucao.Id,
-                UsuarioId = uid,
-                Tipo = TipoMovimentoCreditoCliente.GeracaoDevolucao,
-                Valor = total,
-                SaldoAnterior = saldoAnterior,
-                SaldoResultante = cliente.SaldoCredito,
-                Justificativa = $"Crédito gerado pela devolução {devolucao.Id}",
-                OcorridoEmUtc = devolucao.DevolvidaEmUtc
-            });
+                if (venda.ClienteId is not Guid clienteId)
+                    throw new DevolucaoException(400, "Identifique o cliente na venda original para gerar crédito.");
+                var cliente = await db.Clientes.SingleOrDefaultAsync(x => x.Id == clienteId && x.Ativo, ct)
+                    ?? throw new DevolucaoException(404, "Cliente da venda não encontrado ou está inativo.");
+                var saldoAnterior = cliente.SaldoCredito;
+                cliente.SaldoCredito = decimal.Round(cliente.SaldoCredito + total, 2, MidpointRounding.AwayFromZero);
+                db.MovimentosCreditosClientes.Add(new MovimentoCreditoCliente
+                {
+                    EmpresaId = empresaId,
+                    ClienteId = cliente.Id,
+                    DevolucaoVendaId = devolucao.Id,
+                    UsuarioId = uid,
+                    Tipo = TipoMovimentoCreditoCliente.GeracaoDevolucao,
+                    Valor = total,
+                    SaldoAnterior = saldoAnterior,
+                    SaldoResultante = cliente.SaldoCredito,
+                    Justificativa = $"Crédito gerado pela devolução {devolucao.Id}",
+                    OcorridoEmUtc = devolucao.DevolvidaEmUtc
+                });
+            }
+            else
+            {
+                var vale = await valesTroca.EmitirAsync(
+                    empresaId, venda.FilialId, venda.ClienteId, devolucao.Id,
+                    total, uid, devolucao.DevolvidaEmUtc, ct);
+                db.PagamentosDevolucoesVendas.Add(new PagamentoDevolucaoVenda
+                {
+                    EmpresaId = empresaId,
+                    FilialId = venda.FilialId,
+                    DevolucaoVendaId = devolucao.Id,
+                    Forma = FormaPagamento.ValeTroca,
+                    Valor = total,
+                    EstornoExternoConfirmado = true,
+                    ValeTrocaId = vale.Id
+                });
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+                return new DevolucaoConcluidaDto(
+                    devolucao.Id, total, devolucao.DevolvidaEmUtc, vale.Codigo, vale.ValidoAteUtc);
+            }
             db.PagamentosDevolucoesVendas.Add(new PagamentoDevolucaoVenda
             {
                 EmpresaId = empresaId,
@@ -279,15 +317,26 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
         var dinheiroDevolvido = 0m;
         foreach (var pagamento in pagosOriginais.OrderBy(x => x.Forma))
         {
-            var disponivel = pagamento.Valor - devolucoesPagamentoAnteriores.GetValueOrDefault(pagamento.Forma);
+            var jaDevolvido = devolucoesPagamentoAnteriores
+                .Where(x => x.Forma == pagamento.Forma && x.ValeTrocaId == pagamento.ValeTrocaId)
+                .Sum(x => x.Valor);
+            var disponivel = pagamento.Valor - jaDevolvido;
             var valor = Math.Min(restante, disponivel);
             if (valor <= 0) continue;
+            if (pagamento.Forma == FormaPagamento.ValeTroca)
+            {
+                if (pagamento.ValeTrocaId is not Guid valeTrocaId)
+                    throw new DevolucaoException(409, "O vale-troca original não está vinculado ao pagamento.");
+                await valesTroca.RestaurarDevolucaoAsync(
+                    valeTrocaId, valor, devolucao.Id, venda.Id, uid, devolucao.DevolvidaEmUtc, ct);
+            }
             if (operacao.Id == operacaoOriginal.Id)
                 db.PagamentosVenda.Add(new PagamentoVenda { EmpresaId = empresaId, FilialId = venda.FilialId,
-                    VendaId = venda.Id, Forma = pagamento.Forma, Valor = valor, Estorno = true });
+                    VendaId = venda.Id, Forma = pagamento.Forma, Valor = valor, Estorno = true,
+                    ValeTrocaId = pagamento.ValeTrocaId });
             db.PagamentosDevolucoesVendas.Add(new PagamentoDevolucaoVenda { EmpresaId = empresaId,
                 FilialId = venda.FilialId, DevolucaoVendaId = devolucao.Id, Forma = pagamento.Forma,
-                Valor = valor, EstornoExternoConfirmado = true });
+                Valor = valor, EstornoExternoConfirmado = true, ValeTrocaId = pagamento.ValeTrocaId });
             if (pagamento.Forma == FormaPagamento.Dinheiro) dinheiroDevolvido += valor;
             restante -= valor;
         }
@@ -348,17 +397,25 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
 public sealed record ItemDevolucaoSolicitado(Guid ItemVendaId, decimal Quantidade, DestinoItemDevolvido Destino);
 public sealed record RegistrarDevolucaoRequest(Guid MotivoDevolucaoId, Guid OperacaoCaixaId,
     IReadOnlyList<ItemDevolucaoSolicitado> Itens, bool ConfirmouEstornoFinanceiro,
-    string? JustificativaForaDoPrazo = null, bool GerarCreditoCliente = false);
+    string? JustificativaForaDoPrazo = null, bool GerarCreditoCliente = false,
+    bool GerarValeTroca = false);
 public sealed record MotivoDevolucaoDto(Guid Id, string Nome, bool Padrao, bool Ativo);
 public sealed record MotivosDevolucaoDto(IReadOnlyList<MotivoDevolucaoDto> Motivos, bool PodeGerenciar,
-    int PrazoDias, bool PermiteForaDoPrazo, bool PermiteAposFechamento, bool PodeGerenciarPolitica);
+    int PrazoDias, bool PermiteForaDoPrazo, bool PermiteAposFechamento,
+    int ValidadeValeTrocaDias, bool PermiteUsoParcialValeTroca,
+    int LimiteValesTrocaPorVenda, bool PodeGerenciarPolitica);
 public sealed record MotivoDevolucaoRequest(Guid? Id, string Nome, bool Ativo = true);
-public sealed record AtualizarPoliticaDevolucaoRequest(int PrazoDias, bool PermiteForaDoPrazo, bool PermiteAposFechamento);
+public sealed record AtualizarPoliticaDevolucaoRequest(
+    int PrazoDias, bool PermiteForaDoPrazo, bool PermiteAposFechamento,
+    int ValidadeValeTrocaDias = 180, bool PermiteUsoParcialValeTroca = true,
+    int LimiteValesTrocaPorVenda = 1);
 public sealed record ItemDevolucaoDto(Guid ItemVendaId, string Descricao, string Unidade, decimal Vendida, decimal JaDevolvida, decimal PrecoUnitario);
 public sealed record DevolucaoVendaDto(Guid VendaId, DateTime FinalizadaEmUtc, Guid FilialId,
     Guid OperacaoCaixaOriginalId, bool CaixaOriginalAberto, bool PermiteAposFechamento,
     IReadOnlyList<ItemDevolucaoDto> Itens, bool ForaDoPrazo, bool PodeAutorizarForaDoPrazo);
-public sealed record DevolucaoConcluidaDto(Guid DevolucaoId, decimal Total, DateTime DevolvidaEmUtc);
+public sealed record DevolucaoConcluidaDto(
+    Guid DevolucaoId, decimal Total, DateTime DevolvidaEmUtc,
+    string? CodigoValeTroca = null, DateTime? ValeTrocaValidoAteUtc = null);
 public sealed record HistoricoDevolucoesVendaDto(
     Guid VendaId, Guid FilialId, IReadOnlyList<RegistroHistoricoDevolucaoDto> Devolucoes);
 public sealed record RegistroHistoricoDevolucaoDto(

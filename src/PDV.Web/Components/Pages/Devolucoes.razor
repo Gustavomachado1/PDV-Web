@@ -22,7 +22,17 @@
     </div>
 }
 @if (_erro is not null) { <div class="alert alert-danger" role="alert">@_erro</div> }
-@if (_resultado is not null) { <div class="alert alert-success" role="status">Devolução registrada. Total: @_resultado.Total.ToString("C2").</div> }
+@if (_resultado is not null)
+{
+    <div class="alert alert-success" role="status">
+        Devolução registrada. Total: @_resultado.Total.ToString("C2").
+        @if (_resultado.CodigoValeTroca is not null)
+        {
+            <p class="mb-0 mt-2">Vale-troca emitido: <strong>@_resultado.CodigoValeTroca</strong>
+                — válido até @_resultado.ValeTrocaValidoAteUtc?.ToLocalTime().ToString("d"). Guarde e entregue este código ao cliente.</p>
+        }
+    </div>
+}
 @if (_motivos?.PodeGerenciar == true)
 {
     <section class="card mb-4"><div class="card-body">
@@ -41,9 +51,12 @@
 @if (_motivos?.PodeGerenciarPolitica == true)
 {
     <section class="card mb-4"><div class="card-body"><h2 class="h5">Política de devolução</h2>
-        <div class="row g-3 align-items-end"><div class="col-md-3"><label class="form-label">Prazo padrão (dias)</label><input type="number" min="1" max="365" class="form-control" @bind="_prazoDias" /></div>
+        <div class="row g-3 align-items-end">        <div class="col-md-3"><label class="form-label">Prazo de devolução (dias)</label><input type="number" min="1" max="365" class="form-control" @bind="_prazoDias" /></div>
             <div class="col-md-6"><div class="form-check"><input id="devolucao-fora-prazo" class="form-check-input" type="checkbox" @bind="_permiteForaDoPrazo" /><label class="form-check-label" for="devolucao-fora-prazo">Permitir devoluções fora do prazo mediante autorização e justificativa</label></div></div>
             <div class="col-md-6"><div class="form-check"><input id="devolucao-caixa-fechado" class="form-check-input" type="checkbox" @bind="_permiteAposFechamento" /><label class="form-check-label" for="devolucao-caixa-fechado">Permitir devolução após fechar o caixa original</label></div></div>
+        <div class="col-md-3"><label class="form-label" for="vale-validade">Validade do vale-troca (dias)</label><input id="vale-validade" type="number" min="1" max="3650" class="form-control" @bind="_validadeValeTrocaDias" /></div>
+        <div class="col-md-6"><div class="form-check"><input id="vale-parcial" class="form-check-input" type="checkbox" @bind="_permiteUsoParcialValeTroca" /><label class="form-check-label" for="vale-parcial">Permitir uso parcial e emitir novo vale com o saldo restante</label></div></div>
+        <div class="col-md-3"><label class="form-label" for="vale-limite">Máximo de vales por venda</label><input id="vale-limite" type="number" min="1" max="4" class="form-control" @bind="_limiteValesTrocaPorVenda" /></div>
             <div class="col-md-3"><button class="btn btn-outline-primary" @onclick="SalvarPoliticaAsync">Salvar política</button></div></div>
     </div></section>
 }
@@ -81,7 +94,15 @@
         </tbody></table></div>
         <div class="mb-3"><label class="form-label" for="devolucao-motivo">Motivo (obrigatório)</label><select id="devolucao-motivo" class="form-select" @bind="_motivoId"><option value="">Selecione o motivo</option>@foreach (var motivo in _motivos?.Motivos.Where(x => x.Ativo) ?? []) { <option value="@motivo.Id">@motivo.Nome</option> }</select></div>
         @if (_venda.ForaDoPrazo) { <div class="mb-3"><label class="form-label" for="devolucao-justificativa">Justificativa fora do prazo</label><textarea id="devolucao-justificativa" class="form-control" maxlength="500" @bind="_justificativaForaDoPrazo"></textarea></div> }
-        <div class="form-check mb-3"><input id="devolucao-credito" class="form-check-input" type="checkbox" @bind="_gerarCreditoCliente" /><label class="form-check-label" for="devolucao-credito">Gerar crédito no cadastro do cliente identificado na venda.</label></div>
+        <div class="mb-3"><label class="form-label" for="devolucao-destino-financeiro">Destino do valor devolvido</label>
+            <select id="devolucao-destino-financeiro" class="form-select" @bind="_formaCreditoDevolucao">
+                <option value="0">Devolver pelas formas de pagamento originais</option>
+                <option value="1">Gerar crédito no cadastro do cliente</option>
+                <option value="2">Emitir vale-troca individual</option>
+            </select>
+            @if (_formaCreditoDevolucao == 1) { <div class="form-text">A venda precisa ter cliente identificado.</div> }
+            @if (_formaCreditoDevolucao == 2) { <div class="form-text">O vale terá validade de @_motivos?.ValidadeValeTrocaDias dias e será utilizável nos caixas da empresa.</div> }
+        </div>
         <div class="form-check mb-3"><input id="devolucao-estorno" class="form-check-input" type="checkbox" @bind="_confirmouEstorno" /><label class="form-check-label" for="devolucao-estorno">Confirmo que a devolução financeira ao cliente foi realizada, incluindo eventual estorno externo.</label></div>
         <button class="btn btn-danger" @onclick="ConfirmarAsync" disabled="@(_salvando || !_confirmouEstorno || (_venda.ForaDoPrazo && !_venda.PodeAutorizarForaDoPrazo))">@(_salvando ? "Registrando..." : "Registrar devolução")</button>
     </div></section>
@@ -118,8 +139,11 @@
     private string _vendaIdTexto = "", _nomeMotivo = "";
     private string _justificativaForaDoPrazo = "";
     private int _prazoDias = 30;
+    private int _validadeValeTrocaDias = 180;
+    private int _limiteValesTrocaPorVenda = 1;
     private bool _permiteForaDoPrazo;
     private bool _permiteAposFechamento;
+    private bool _permiteUsoParcialValeTroca = true;
     private Guid? _motivoId, _motivoEditando;
     private Guid? _operacaoDevolucaoId;
     private IReadOnlyList<CaixaApiClient.CaixaDto> _caixasAbertos = [];
@@ -130,11 +154,21 @@
     private readonly Dictionary<Guid, decimal> _quantidades = [];
     private readonly Dictionary<Guid, int> _destinos = [];
     private string? _erro;
-    private bool _carregando, _salvando, _confirmouEstorno, _gerarCreditoCliente;
+    private bool _carregando, _salvando, _confirmouEstorno;
+    private int _formaCreditoDevolucao;
     protected override async Task OnInitializedAsync() => await CarregarMotivosAsync();
     private async Task CarregarMotivosAsync()
     {
-        try { _motivos = await Api.ListarMotivosDevolucaoAsync(); _prazoDias = _motivos.PrazoDias; _permiteForaDoPrazo = _motivos.PermiteForaDoPrazo; _permiteAposFechamento = _motivos.PermiteAposFechamento; }
+        try
+        {
+            _motivos = await Api.ListarMotivosDevolucaoAsync();
+            _prazoDias = _motivos.PrazoDias;
+            _permiteForaDoPrazo = _motivos.PermiteForaDoPrazo;
+            _permiteAposFechamento = _motivos.PermiteAposFechamento;
+            _validadeValeTrocaDias = _motivos.ValidadeValeTrocaDias;
+            _permiteUsoParcialValeTroca = _motivos.PermiteUsoParcialValeTroca;
+            _limiteValesTrocaPorVenda = _motivos.LimiteValesTrocaPorVenda;
+        }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
     }
     private async Task BuscarAsync()
@@ -165,10 +199,11 @@
         {
             _resultado = await Api.RegistrarDevolucaoAsync(_venda.VendaId, _motivoId.Value,
                 _operacaoDevolucaoId.Value, itens, _confirmouEstorno,
-                _justificativaForaDoPrazo, _gerarCreditoCliente);
+                _justificativaForaDoPrazo, _formaCreditoDevolucao == 1,
+                _formaCreditoDevolucao == 2);
             _historico = await Api.HistoricoDevolucoesAsync(_venda.VendaId);
             _venda = null; _motivoId = null; _operacaoDevolucaoId = null;
-            _confirmouEstorno = false; _gerarCreditoCliente = false; _justificativaForaDoPrazo = "";
+            _confirmouEstorno = false; _formaCreditoDevolucao = 0; _justificativaForaDoPrazo = "";
         }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
         finally { _salvando = false; }
@@ -187,7 +222,14 @@
     }
     private async Task SalvarPoliticaAsync()
     {
-        try { await Api.SalvarPoliticaDevolucaoAsync(_prazoDias, _permiteForaDoPrazo, _permiteAposFechamento); _erro = null; await CarregarMotivosAsync(); }
+        try
+        {
+            await Api.SalvarPoliticaDevolucaoAsync(_prazoDias, _permiteForaDoPrazo,
+                _permiteAposFechamento, _validadeValeTrocaDias,
+                _permiteUsoParcialValeTroca, _limiteValesTrocaPorVenda);
+            _erro = null;
+            await CarregarMotivosAsync();
+        }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
     }
     private static string NomeFormaPagamento(int forma) => forma switch

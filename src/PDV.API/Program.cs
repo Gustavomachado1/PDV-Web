@@ -26,6 +26,7 @@ builder.Services.AddScoped<PdvService>();
 builder.Services.AddScoped<ClienteService>();
 builder.Services.AddScoped<UsuarioService>();
 builder.Services.AddScoped<DevolucaoService>();
+builder.Services.AddScoped<ValeTrocaService>();
 builder.Services.AddScoped<ProvisionamentoInicialService>();
 builder.Services.AddScoped<ProvisionamentoAssinaturaLocalService>();
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);

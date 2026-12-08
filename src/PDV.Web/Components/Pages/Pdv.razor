@@ -116,7 +116,7 @@ else
                     <h2 class="h5">Finalizar venda</h2>
                     <p>Total: <strong>@FormatarMoeda(_carrinho.Total)</strong>. Informe uma ou mais formas de pagamento; a soma precisa fechar o total.</p>
                     <div class="mb-3"><label class="form-label" for="cliente-venda">Cliente (opcional)</label>
-                        <select id="cliente-venda" class="form-select" @bind="_clienteVendaId">
+                        <select id="cliente-venda" class="form-select" @bind="_clienteVendaId" @bind:after="LimparConsultasVales">
                             <option value="">Venda sem identificação</option>
                             @foreach (var cliente in _clientes) { <option value="@cliente.Id">@cliente.Nome@(cliente.Documento is null ? "" : $" · {cliente.Documento}") · Crédito @FormatarMoeda(cliente.SaldoCredito)</option> }
                         </select>
@@ -127,14 +127,29 @@ else
                     </div>
                     @foreach (var pagamento in _pagamentos)
                     {
-                        <div class="row g-2 align-items-end mb-2" @key="pagamento.Forma">
-                            <div class="col-md-3"><label class="form-label">Forma</label><select class="form-select" @bind="pagamento.Forma"><option value="1">Dinheiro</option><option value="2">PIX</option><option value="3">Cartão de crédito</option><option value="4">Cartão de débito</option><option value="5">Crédito do cliente</option></select></div>
+                        <div class="row g-2 align-items-end mb-2" @key="pagamento.Id">
+                            <div class="col-md-3"><label class="form-label">Forma</label><select class="form-select" @bind="pagamento.Forma"><option value="1">Dinheiro</option><option value="2">PIX</option><option value="3">Cartão de crédito</option><option value="4">Cartão de débito</option><option value="5">Crédito do cliente</option><option value="6">Vale-troca</option></select></div>
                             <div class="col-md-3"><label class="form-label">Valor</label><input class="form-control" type="number" min="0.01" step="0.01" @bind="pagamento.Valor" @bind:after="MarcarPagamentoAlterado" /></div>
                             <div class="col-md-3"><label class="form-label">Recebido (opcional)</label><input class="form-control" type="number" min="0" step="0.01" @bind="pagamento.ValorRecebido" /></div>
                             <div class="col-md-3"><button class="btn btn-outline-danger" @onclick="() => _pagamentos.Remove(pagamento)" disabled="@(_pagamentos.Count == 1 || _finalizando)">Remover forma</button></div>
+                            @if (pagamento.Forma == 6)
+                            {
+                                <div class="col-md-6"><label class="form-label">Código do vale-troca</label>
+                                    <input class="form-control" inputmode="numeric" maxlength="16" value="@pagamento.CodigoValeTroca"
+                                        @onchange="evento => AlterarCodigoVale(pagamento, evento.Value)" />
+                                </div>
+                                <div class="col-md-6">
+                                    <button class="btn btn-outline-primary" @onclick="() => ConsultarValeTrocaAsync(pagamento)"
+                                        disabled="@(_finalizando || string.IsNullOrWhiteSpace(pagamento.CodigoValeTroca))">Consultar vale</button>
+                                    @if (pagamento.ValeConsultado is not null)
+                                    {
+                                        <span class="ms-2">Saldo: @FormatarMoeda(pagamento.ValeConsultado.Saldo) · Válido até @pagamento.ValeConsultado.ValidoAteUtc.ToLocalTime().ToString("d", CulturaBrasileira)</span>
+                                    }
+                                </div>
+                            }
                         </div>
                     }
-                    <button class="btn btn-outline-secondary me-2" @onclick="AdicionarFormaPagamento" disabled="@(_pagamentos.Count >= 4 || _finalizando)">Adicionar forma</button>
+                    <button class="btn btn-outline-secondary me-2" @onclick="AdicionarFormaPagamento" disabled="@(_pagamentos.Count >= 9 || _finalizando)">Adicionar forma</button>
                     <button class="btn btn-success" @onclick="FinalizarVendaAsync" disabled="@_finalizando">@(_finalizando ? "Finalizando..." : "Confirmar pagamento")</button>
                 </div>
             </section>
@@ -160,6 +175,14 @@ else
                     {
                         <li>@NomeFormaPagamento(pagamento.Forma): @FormatarMoeda(pagamento.Valor)@(pagamento.ValorRecebido is decimal recebido && recebido > pagamento.Valor ? $" (recebido {FormatarMoeda(recebido)})" : "")</li>
                     }</ul>
+                    @if (_comprovante.ValesTrocaEmitidos.Count > 0)
+                    {
+                        <h3 class="h6">Novo(s) vale(s)-troca</h3>
+                        <ul>@foreach (var vale in _comprovante.ValesTrocaEmitidos)
+                        {
+                            <li>Código @vale.Codigo — entregue ao cliente junto com o comprovante.</li>
+                        }</ul>
+                    }
                     <p><strong>Troco: @FormatarMoeda(_comprovante.Troco)</strong></p>
                     <div class="text-center no-print"><button class="btn btn-outline-primary" @onclick="ImprimirComprovanteAsync">Imprimir comprovante</button></div>
                 </div>
@@ -459,6 +482,32 @@ else
     }
 
     private void MarcarPagamentoAlterado() => _pagamentoAlterado = true;
+    private void LimparConsultasVales()
+    {
+        foreach (var pagamento in _pagamentos) pagamento.ValeConsultado = null;
+    }
+
+    private void AlterarCodigoVale(PagamentoEditavel pagamento, object? valor)
+    {
+        pagamento.CodigoValeTroca = Convert.ToString(valor, CultureInfo.InvariantCulture)?.Trim() ?? "";
+        pagamento.ValeConsultado = null;
+    }
+
+    private async Task ConsultarValeTrocaAsync(PagamentoEditavel pagamento)
+    {
+        if (_caixaId is not Guid caixaId) return;
+        try
+        {
+            pagamento.ValeConsultado = await ApiPdv.ConsultarValeTrocaAsync(
+                caixaId, pagamento.CodigoValeTroca, _clienteVendaId);
+            _erro = null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            pagamento.ValeConsultado = null;
+            _erro = ex.Message;
+        }
+    }
 
     private string QuantidadeEditavel(PdvApiClient.ItemCarrinhoDto item)
         => _quantidades.TryGetValue(item.ItemId, out var quantidade)
@@ -542,8 +591,9 @@ else
 
     private void AdicionarFormaPagamento()
     {
-        var forma = Enumerable.Range(1, 4).FirstOrDefault(f => _pagamentos.All(p => p.Forma != f));
-        if (forma != 0) _pagamentos.Add(new PagamentoEditavel { Forma = forma });
+        if (_pagamentos.Count >= 9) return;
+        var forma = Enumerable.Range(1, 5).FirstOrDefault(f => _pagamentos.All(p => p.Forma != f));
+        _pagamentos.Add(new PagamentoEditavel { Forma = forma == 0 ? 6 : forma });
     }
 
     private async Task FinalizarVendaAsync()
@@ -553,8 +603,8 @@ else
         try
         {
             var resposta = await ApiPdv.FinalizarVendaAsync(caixaId, _pagamentos.Select(p =>
-                new PdvApiClient.PagamentoRequest(p.Forma, p.Valor, p.ValorRecebido)).ToArray(),
-                clienteId: _clienteVendaId);
+                new PdvApiClient.PagamentoRequest(p.Forma, p.Valor, p.ValorRecebido, p.CodigoValeTroca)).ToArray(),
+                clienteId: _clienteVendaId, vendaId: _carrinho.VendaId);
             _comprovante = resposta;
             DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId));
             _vendasRecentes = await ApiPdv.ListarVendasRecentesAsync(caixaId);
@@ -572,7 +622,8 @@ else
 
     private static string NomeFormaPagamento(int forma) => forma switch
     {
-        1 => "Dinheiro", 2 => "PIX", 3 => "Cartão de crédito", 4 => "Cartão de débito", 5 => "Crédito do cliente", _ => "Outro"
+        1 => "Dinheiro", 2 => "PIX", 3 => "Cartão de crédito", 4 => "Cartão de débito",
+        5 => "Crédito do cliente", 6 => "Vale-troca", _ => "Outro"
     };
 
     private void PrepararRetomada(PdvApiClient.VendaSuspensaDto venda)
@@ -681,5 +732,13 @@ else
         public string Busca { get; set; } = "";
     }
 
-    private sealed class PagamentoEditavel { public int Forma { get; set; } public decimal Valor { get; set; } public decimal? ValorRecebido { get; set; } }
+    private sealed class PagamentoEditavel
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+        public int Forma { get; set; }
+        public decimal Valor { get; set; }
+        public decimal? ValorRecebido { get; set; }
+        public string CodigoValeTroca { get; set; } = "";
+        public PdvApiClient.ValeTrocaConsultaDto? ValeConsultado { get; set; }
+    }
 }

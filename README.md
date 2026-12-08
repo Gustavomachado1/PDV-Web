@@ -181,13 +181,13 @@ As operações devem respeitar as regras de autorização, o isolamento entre em
 - Gestão de usuários com cadastro e edição, seleção de perfil e filiais, status ativo/bloqueado/inativo, redefinição administrativa de senha e PIN numérico de 4 a 8 dígitos. O backend valida a permissão `usuarios.gerenciar`, mantém o isolamento por empresa, armazena senhas e PINs somente como hash, limpa bloqueios temporários e encerra sessões antigas ao redefinir uma senha. O PIN pode autorizar remoções de itens e retomadas com estoque insuficiente no caixa. Limita novos cadastros pela assinatura e encerra sessões ao bloquear ou inativar uma conta. A atribuição de perfil não pode conceder permissões que o gestor não possui.
 - Gestão de perfis personalizados com nome, tipo e seleção das permissões disponíveis. Alterações de perfil são validadas contra as permissões efetivas do gestor e o sistema impede a remoção da permissão `usuarios.gerenciar` do próprio perfil.
 
-**Validação mais recente:** `dotnet test` compilou a solução e aprovou os 99 testes (86 da API e 13 de infraestrutura).
+**Validação mais recente:** `dotnet test PDV-Web.slnx --no-restore` compilou a solução e aprovou os 105 testes (92 da API e 13 de infraestrutura).
 
-O provisionamento inicial de empresa, filial, conta Administrador, perfis, permissões e plano é feito pelo comando administrativo de execução única `--bootstrap`. Para recuperar uma assinatura ausente em um banco local já provisionado, há o comando explícito `--provisionar-assinatura-local`, restrito a Development e com confirmação do banco; ele cria a assinatura Essencial ativa sem cobrança somente para desenvolvimento local. A interface já contém operação de caixa e PDV, fechamento, relatórios, clientes, devoluções parciais e créditos vinculados ao cadastro do cliente. A política de devolução aceita prazo de 1 a 365 dias e autorização específica com justificativa para exceções. Enquanto o caixa original estiver aberto, a devolução deve ser registrada nele; depois do fechamento, ela poderá ser realizada em outro caixa aberto da mesma filial somente quando a política da empresa permitir. A página apresenta o histórico da devolução, com operador, caixa, motivo, itens, destinos e pagamentos devolvidos. Vales-troca continuam no roadmap. `CatalogoMotivosDevolucao` e `PoliticaDevolucaoConfiguravel` já foram aplicadas no banco local. Consulte o [guia técnico](documentation/documentation/README.md) para conferir o banco e executar comandos com segurança.
+O provisionamento inicial de empresa, filial, conta Administrador, perfis, permissões e plano é feito pelo comando administrativo de execução única `--bootstrap`. Para recuperar uma assinatura ausente em um banco local já provisionado, há o comando explícito `--provisionar-assinatura-local`, restrito a Development e com confirmação do banco; ele cria a assinatura Essencial ativa sem cobrança somente para desenvolvimento local. A interface já contém operação de caixa e PDV, fechamento, relatórios, clientes, devoluções parciais e créditos vinculados ao cadastro do cliente. A política de devolução aceita prazo de 1 a 365 dias e autorização específica com justificativa para exceções. Enquanto o caixa original estiver aberto, a devolução deve ser registrada nele; depois do fechamento, ela poderá ser realizada em outro caixa aberto da mesma filial somente quando a política da empresa permitir. A página apresenta o histórico da devolução, com operador, caixa, motivo, itens, destinos e pagamentos devolvidos. Vales-troca agora podem ser emitidos na devolução, consultados por código no caixa e usados como pagamento; uso parcial emite um novo vale com o mesmo vencimento, e cancelamento/devolução restauram o saldo no vale original. O prazo padrão é 180 dias e é configurável por empresa. Consulte o [guia técnico](documentation/documentation/README.md) para conferir o banco e executar comandos com segurança.
 
 ### Migrações e catálogo padrão
 
-As migrations mais recentes incluem fechamento/movimentações de caixa, pagamentos, conclusão e cancelamento de venda, estorno, clientes e devoluções. Conforme confirmado pelo responsável, o banco local `PdvWeb` recebeu `ClientesBasicos` e `DevolucoesParciais`; `CatalogoMotivosDevolucao` e `PoliticaDevolucaoConfiguravel` precisam ser revisadas e aplicadas. Antes de atualizar o banco, faça backup e confirme que a connection string aponta para o ambiente correto. Gere e revise o SQL idempotente:
+As migrations mais recentes incluem fechamento/movimentações de caixa, pagamentos, conclusão e cancelamento de venda, estorno, clientes, devoluções e vales-troca. Conforme confirmado pelo responsável, o banco local `PdvWeb` recebeu `ClientesBasicos` e `DevolucoesParciais`; `CatalogoMotivosDevolucao` e `PoliticaDevolucaoConfiguravel` já foram aplicadas localmente. A nova migration `ValesTroca` ainda não foi aplicada. Antes de atualizar o banco, faça backup e confirme que a connection string aponta para o ambiente correto. Gere e revise o SQL idempotente:
 
 ```powershell
 dotnet ef migrations script --idempotent --project src\PDV.Infrastructure\PDV.Infrastructure.csproj --startup-project src\PDV.API\PDV.API.csproj --output pdv-migrations.sql
@@ -218,7 +218,7 @@ O armazenamento de tickets de autenticação da interface web é mantido em mem�
 | 1 | Fundação, isolamento e autenticação | Parcialmente implementada; autenticação da API, login web e gestão inicial de usuários integrados |
 | 2 | Produtos, cadastros e estoque | Parcialmente implementada; catálogo, estoque, inventário, condições comerciais por filial e consulta de produtos no PDV disponíveis |
 | 3 | Gestão de caixa e relatórios | Caixa, movimentações, fechamento, histórico e relatórios básicos implementados |
-| 4 | Clientes, devoluções e créditos | Cadastro e histórico de clientes, devoluções parciais, geração e uso de créditos no caixa e restauração no cancelamento implementados; vales-troca planejados |
+| 4 | Clientes, devoluções e créditos | Cadastro/histórico, devoluções parciais, créditos e fluxo base de vales-troca implementados; controles adicionais do escopo ainda pendentes |
 | 5 | Operação offline | Planejada |
 | 6 | Recursos complementares, IA, assinaturas e notificações | Planejada |
 
@@ -226,11 +226,11 @@ A implementação seguirá a sequência estabelecida no documento oficial de Esc
 
 ## 8. Próximas atividades
 
-1. Completar os requisitos de acesso ainda pendentes, como recuperação de senha, gestão de usuários e permissões, PIN e autorização para outras operações.
-2. Integrar preços e disponibilidade ao fluxo de vendas da frente de caixa.
-3. Restringir UPDATE e DELETE na tabela de auditoria também por meio das permissões do banco de dados.
-4. Definir o contexto administrativo global do SaaS sem comprometer o isolamento entre empresas.
-5. Definir os limites concretos de operação offline e avaliar a tecnologia da frente de caixa para esse cenário.
+1. Revisar a migration `ValesTroca`, gerar o SQL idempotente, fazer backup e aplicar somente após confirmar o banco de destino.
+2. Completar os controles de vales-troca previstos no escopo, incluindo abrangência configurável por filial/rede, consulta por cliente e limite de tentativas.
+3. Implementar os itens restantes de produtos e caixa, como preparação fiscal, promoções, transferências entre caixas, troca de operador e fechamento às cegas.
+4. Restringir UPDATE e DELETE na tabela de auditoria também por meio das permissões do banco de dados.
+5. Definir os limites técnicos da operação offline, a sincronização e o armazenamento local do PDV.
 
 ## 9. Documentação oficial
 

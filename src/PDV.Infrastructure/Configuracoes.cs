@@ -399,8 +399,16 @@ internal class PoliticaDevolucaoConfig : IEntityTypeConfiguration<PoliticaDevolu
         b.Property(x => x.PrazoDias).IsRequired();
         b.Property(x => x.PermiteForaDoPrazo).IsRequired();
         b.Property(x => x.PermiteAposFechamento).IsRequired();
+        b.Property(x => x.ValidadeValeTrocaDias).HasDefaultValue(180).IsRequired();
+        b.Property(x => x.PermiteUsoParcialValeTroca).HasDefaultValue(true).IsRequired();
+        b.Property(x => x.LimiteValesTrocaPorVenda).HasDefaultValue(1).IsRequired();
         b.HasIndex(x => x.EmpresaId).IsUnique();
-        b.ToTable(t => t.HasCheckConstraint("CK_PoliticasDevolucao_PrazoDias", "[PrazoDias] BETWEEN 1 AND 365"));
+        b.ToTable(t =>
+        {
+            t.HasCheckConstraint("CK_PoliticasDevolucao_PrazoDias", "[PrazoDias] BETWEEN 1 AND 365");
+            t.HasCheckConstraint("CK_PoliticasDevolucao_ValidadeValeTrocaDias", "[ValidadeValeTrocaDias] BETWEEN 1 AND 3650");
+            t.HasCheckConstraint("CK_PoliticasDevolucao_LimiteValesTrocaPorVenda", "[LimiteValesTrocaPorVenda] BETWEEN 1 AND 4");
+        });
     }
 }
 
@@ -430,6 +438,9 @@ internal class PagamentoDevolucaoVendaConfig : IEntityTypeConfiguration<Pagament
         b.Property(x => x.EstornoExternoConfirmado).IsRequired();
         b.HasOne<DevolucaoVenda>().WithMany().HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.DevolucaoVendaId })
             .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasOne<ValeTroca>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.ValeTrocaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
     }
 }
 
@@ -477,6 +488,54 @@ internal class PagamentoVendaConfig : IEntityTypeConfiguration<PagamentoVenda>
         b.HasOne<Venda>().WithMany()
             .HasForeignKey(x => new { x.EmpresaId, x.FilialId, x.VendaId })
             .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+        b.HasOne<ValeTroca>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.ValeTrocaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+    }
+}
+
+internal class ValeTrocaConfig : IEntityTypeConfiguration<ValeTroca>
+{
+    public void Configure(EntityTypeBuilder<ValeTroca> b)
+    {
+        b.Property(x => x.Codigo).HasMaxLength(16).IsUnicode(false).IsRequired();
+        b.Property(x => x.Saldo).HasPrecision(18, 2);
+        b.Property(x => x.Situacao).IsRequired();
+        b.HasAlternateKey(x => new { x.EmpresaId, x.Id });
+        b.HasIndex(x => x.Codigo).IsUnique();
+        b.HasIndex(x => new { x.EmpresaId, x.DevolucaoVendaId });
+        b.HasIndex(x => new { x.EmpresaId, x.ClienteId, x.ValidoAteUtc });
+        b.ToTable(t => t.HasCheckConstraint("CK_ValesTroca_Saldo", "[Saldo] >= 0"));
+        b.HasOne<Filial>().WithMany()
+            .HasForeignKey(x => x.FilialEmissaoId);
+        b.HasOne<Cliente>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.ClienteId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+        b.HasOne<ValeTroca>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.ValeOrigemId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+        b.HasOne<DevolucaoVenda>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.FilialEmissaoId, x.DevolucaoVendaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.FilialId, x.Id });
+    }
+}
+
+internal class MovimentoValeTrocaConfig : IEntityTypeConfiguration<MovimentoValeTroca>
+{
+    public void Configure(EntityTypeBuilder<MovimentoValeTroca> b)
+    {
+        b.Property(x => x.Tipo).IsRequired();
+        b.Property(x => x.Valor).HasPrecision(18, 2);
+        b.Property(x => x.SaldoAnterior).HasPrecision(18, 2);
+        b.Property(x => x.SaldoResultante).HasPrecision(18, 2);
+        b.HasIndex(x => new { x.EmpresaId, x.ValeTrocaId, x.OcorridoEmUtc });
+        b.HasIndex(x => new { x.EmpresaId, x.ValeTrocaId, x.OperacaoId, x.Tipo }).IsUnique();
+        b.HasOne<ValeTroca>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.ValeTrocaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+        b.HasOne<Usuario>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.UsuarioId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
     }
 }
 

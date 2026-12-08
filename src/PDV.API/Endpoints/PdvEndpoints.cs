@@ -15,6 +15,10 @@ public static class PdvEndpoints
         grupo.MapGet("/caixas/{caixaId:guid}/carrinho", async (
             Guid caixaId, PdvService pdv, CancellationToken ct) =>
             await ExecutarAsync(async () => Results.Ok(await pdv.ObterCarrinhoAsync(caixaId, ct))));
+        grupo.MapGet("/caixas/{caixaId:guid}/vales-troca/consultar", async (
+            Guid caixaId, string? codigo, Guid? clienteId, PdvService pdv, CancellationToken ct) =>
+            await ExecutarAsync(async () => Results.Ok(
+                await pdv.ConsultarValeTrocaAsync(caixaId, codigo, clienteId, ct))));
         grupo.MapPost("/caixas/{caixaId:guid}/carrinho/itens", async (
             Guid caixaId, AdicionarItemPdvRequest request, PdvService pdv, CancellationToken ct) =>
             await ExecutarAsync(async () => Results.Ok(await pdv.AdicionarItemAsync(caixaId, request, ct))));

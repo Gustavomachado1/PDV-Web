@@ -1181,6 +1181,69 @@ namespace PDV.Infrastructure.Migrations
                     b.ToTable("MovimentosEstoque");
                 });
 
+            modelBuilder.Entity("PDV.Domain.MovimentoValeTroca", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("DevolucaoVendaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("OcorridoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("OperacaoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<decimal>("SaldoAnterior")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("SaldoResultante")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("Tipo")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ValeTrocaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Valor")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid?>("VendaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmpresaId", "UsuarioId");
+
+                    b.HasIndex("EmpresaId", "ValeTrocaId", "OcorridoEmUtc");
+
+                    b.HasIndex("EmpresaId", "ValeTrocaId", "OperacaoId", "Tipo")
+                        .IsUnique();
+
+                    b.ToTable("MovimentosValesTroca");
+                });
+
             modelBuilder.Entity("PDV.Domain.OperacaoCaixa", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1302,11 +1365,16 @@ namespace PDV.Infrastructure.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<Guid?>("ValeTrocaId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<decimal>("Valor")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("EmpresaId", "ValeTrocaId");
 
                     b.HasIndex("EmpresaId", "FilialId", "DevolucaoVendaId");
 
@@ -1340,6 +1408,9 @@ namespace PDV.Infrastructure.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<Guid?>("ValeTrocaId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<decimal>("Valor")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
@@ -1352,6 +1423,8 @@ namespace PDV.Infrastructure.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("EmpresaId", "ValeTrocaId");
 
                     b.HasIndex("EmpresaId", "FilialId", "VendaId");
 
@@ -1511,11 +1584,21 @@ namespace PDV.Infrastructure.Migrations
                     b.Property<Guid>("EmpresaId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("LimiteValesTrocaPorVenda")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
                     b.Property<bool>("PermiteAposFechamento")
                         .HasColumnType("bit");
 
                     b.Property<bool>("PermiteForaDoPrazo")
                         .HasColumnType("bit");
+
+                    b.Property<bool>("PermiteUsoParcialValeTroca")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
 
                     b.Property<int>("PrazoDias")
                         .HasColumnType("int");
@@ -1526,6 +1609,11 @@ namespace PDV.Infrastructure.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<int>("ValidadeValeTrocaDias")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(180);
+
                     b.HasKey("Id");
 
                     b.HasIndex("EmpresaId")
@@ -1533,7 +1621,11 @@ namespace PDV.Infrastructure.Migrations
 
                     b.ToTable("PoliticasDevolucao", t =>
                         {
+                            t.HasCheckConstraint("CK_PoliticasDevolucao_LimiteValesTrocaPorVenda", "[LimiteValesTrocaPorVenda] BETWEEN 1 AND 4");
+
                             t.HasCheckConstraint("CK_PoliticasDevolucao_PrazoDias", "[PrazoDias] BETWEEN 1 AND 365");
+
+                            t.HasCheckConstraint("CK_PoliticasDevolucao_ValidadeValeTrocaDias", "[ValidadeValeTrocaDias] BETWEEN 1 AND 3650");
                         });
                 });
 
@@ -1923,6 +2015,76 @@ namespace PDV.Infrastructure.Migrations
                     b.ToTable("UsuariosPermissoes");
                 });
 
+            modelBuilder.Entity("PDV.Domain.ValeTroca", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ClienteId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Codigo")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DevolucaoVendaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("EmitidoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("FilialEmissaoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<decimal>("Saldo")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("Situacao")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("ValeOrigemId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("ValidoAteUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Codigo")
+                        .IsUnique();
+
+                    b.HasIndex("FilialEmissaoId");
+
+                    b.HasIndex("EmpresaId", "DevolucaoVendaId");
+
+                    b.HasIndex("EmpresaId", "ValeOrigemId");
+
+                    b.HasIndex("EmpresaId", "ClienteId", "ValidoAteUtc");
+
+                    b.HasIndex("EmpresaId", "FilialEmissaoId", "DevolucaoVendaId");
+
+                    b.ToTable("ValesTroca", t =>
+                        {
+                            t.HasCheckConstraint("CK_ValesTroca_Saldo", "[Saldo] >= 0");
+                        });
+                });
+
             modelBuilder.Entity("PDV.Domain.Venda", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2271,6 +2433,23 @@ namespace PDV.Infrastructure.Migrations
                     b.Navigation("Produto");
                 });
 
+            modelBuilder.Entity("PDV.Domain.MovimentoValeTroca", b =>
+                {
+                    b.HasOne("PDV.Domain.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "UsuarioId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PDV.Domain.ValeTroca", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "ValeTrocaId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("PDV.Domain.OperacaoCaixa", b =>
                 {
                     b.HasOne("PDV.Domain.Usuario", null)
@@ -2296,6 +2475,12 @@ namespace PDV.Infrastructure.Migrations
 
             modelBuilder.Entity("PDV.Domain.PagamentoDevolucaoVenda", b =>
                 {
+                    b.HasOne("PDV.Domain.ValeTroca", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "ValeTrocaId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("PDV.Domain.DevolucaoVenda", null)
                         .WithMany()
                         .HasForeignKey("EmpresaId", "FilialId", "DevolucaoVendaId")
@@ -2306,6 +2491,12 @@ namespace PDV.Infrastructure.Migrations
 
             modelBuilder.Entity("PDV.Domain.PagamentoVenda", b =>
                 {
+                    b.HasOne("PDV.Domain.ValeTroca", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "ValeTrocaId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("PDV.Domain.Venda", null)
                         .WithMany()
                         .HasForeignKey("EmpresaId", "FilialId", "VendaId")
@@ -2386,6 +2577,34 @@ namespace PDV.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Perfil");
+                });
+
+            modelBuilder.Entity("PDV.Domain.ValeTroca", b =>
+                {
+                    b.HasOne("PDV.Domain.Filial", null)
+                        .WithMany()
+                        .HasForeignKey("FilialEmissaoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PDV.Domain.Cliente", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "ClienteId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PDV.Domain.ValeTroca", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "ValeOrigemId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PDV.Domain.DevolucaoVenda", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "FilialEmissaoId", "DevolucaoVendaId")
+                        .HasPrincipalKey("EmpresaId", "FilialId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("PDV.Domain.Venda", b =>
