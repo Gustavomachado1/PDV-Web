@@ -23,6 +23,18 @@ public class DevolucaoServiceTests
     }
 
     [Fact]
+    public async Task HistoricoContinuaDisponivelQuandoPoliticaBloqueiaNovasDevolucoes()
+    {
+        await using var contexto = await CriarContextoAsync(permiteAposFechamento: false);
+
+        var historico = await contexto.Servico.ListarHistoricoAsync(
+            contexto.Venda.Id, CancellationToken.None);
+
+        Assert.Equal(contexto.Venda.Id, historico.VendaId);
+        Assert.Empty(historico.Devolucoes);
+    }
+
+    [Fact]
     public async Task RegistrarDevolucaoAposFechamentoAtualizaEstoqueEPreservaHistorico()
     {
         await using var contexto = await CriarContextoAsync(permiteAposFechamento: true);
@@ -75,6 +87,31 @@ public class DevolucaoServiceTests
 
         Assert.Equal(409, erro.StatusCode);
         Assert.Empty(await contexto.Db.DevolucoesVendas.ToListAsync());
+        Assert.Equal(0m, await contexto.Db.SaldosEstoque
+            .Select(x => x.Quantidade)
+            .SingleAsync());
+    }
+
+    [Fact]
+    public async Task DevolucaoEmCaixaDiferenteFalhaQuandoNaoHaDinheiroDisponivel()
+    {
+        await using var contexto = await CriarContextoAsync(permiteAposFechamento: true);
+        contexto.OperacaoAberta.ValorInicial = 0m;
+        await contexto.Db.SaveChangesAsync();
+
+        var erro = await Assert.ThrowsAsync<DevolucaoException>(() =>
+            contexto.Servico.RegistrarAsync(
+                contexto.Venda.Id,
+                new RegistrarDevolucaoRequest(
+                    contexto.Motivo.Id,
+                    contexto.OperacaoAberta.Id,
+                    [new ItemDevolucaoSolicitado(contexto.ItemVenda.Id, 1m, DestinoItemDevolvido.ReintegrarEstoque)],
+                    ConfirmouEstornoFinanceiro: true),
+                CancellationToken.None));
+
+        Assert.Equal(409, erro.StatusCode);
+        Assert.Empty(await contexto.Db.DevolucoesVendas.ToListAsync());
+        Assert.Empty(await contexto.Db.PagamentosDevolucoesVendas.ToListAsync());
         Assert.Equal(0m, await contexto.Db.SaldosEstoque
             .Select(x => x.Quantidade)
             .SingleAsync());

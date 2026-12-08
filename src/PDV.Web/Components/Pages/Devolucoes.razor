@@ -73,7 +73,7 @@
 @if (_historico is not null)
 {
     <section class="card mt-4"><div class="card-body">
-        <h2 class="h5">Histórico de devoluções da venda</h2>
+        <h2 class="h5">Histórico de devoluções da venda @_historico.VendaId</h2>
         @if (_historico.Devolucoes.Count == 0)
         {
             <p class="text-muted mb-0">Nenhuma devolução registrada para esta venda.</p>
@@ -123,13 +123,13 @@
     }
     private async Task BuscarAsync()
     {
-        _erro = null; _resultado = null; _venda = null;
+        _erro = null; _resultado = null; _venda = null; _historico = null;
         if (!Guid.TryParse(_vendaIdTexto, out var vendaId)) { _erro = "Informe o identificador da venda."; return; }
         _carregando = true;
         try
         {
-            _venda = await Api.ObterVendaParaDevolucaoAsync(vendaId);
             _historico = await Api.HistoricoDevolucoesAsync(vendaId);
+            _venda = await Api.ObterVendaParaDevolucaoAsync(vendaId);
             _caixasAbertos = (await ApiCaixas.ListarAsync(_venda.FilialId)).Where(x => x.Aberto && x.OperacaoId is not null).ToArray();
             _operacaoDevolucaoId = _venda.CaixaOriginalAberto
                 ? _venda.OperacaoCaixaOriginalId
