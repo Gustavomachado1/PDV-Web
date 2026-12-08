@@ -1,9 +1,10 @@
 const DATABASE_NAME = "pdv-offline";
-const DATABASE_VERSION = 2;
+const DATABASE_VERSION = 3;
 const METADATA_STORE = "catalogMetadata";
 const PRODUCTS_STORE = "catalogProducts";
 const PENDING_SALES_STORE = "pendingSales";
 const SYNCED_SALES_STORE = "syncedSales";
+const OFFLINE_AUTHORIZATIONS_STORE = "offlineAuthorizations";
 
 function openDatabase() {
     return new Promise((resolve, reject) => {
@@ -25,11 +26,110 @@ function openDatabase() {
                 const syncedSales = database.createObjectStore(SYNCED_SALES_STORE, { keyPath: "id" });
                 syncedSales.createIndex("scope", "scope");
             }
+            if (!database.objectStoreNames.contains(OFFLINE_AUTHORIZATIONS_STORE))
+                database.createObjectStore(OFFLINE_AUTHORIZATIONS_STORE, { keyPath: "scope" });
         };
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
         request.onblocked = () => reject(new Error("O armazenamento do catálogo está bloqueado por outra aba."));
     });
+}
+
+function normalizeOfflineAuthorization(scope, authorization) {
+    const allowedFields = new Set([
+        "id", "empresaId", "filialId", "caixaId", "operacaoId", "operadorId", "snapshotId",
+        "emitidaEmUtc", "expiraEmUtc", "limiteVendas", "limiteValorTotal",
+        "formasPagamento", "permitePagamentoDividido", "exigeRecebidoDinheiro",
+        "exigeRecebidoCredito", "exigeRecebidoDebito", "concessaoProtegida"
+    ]);
+    if (typeof scope !== "string" || !scope ||
+        !authorization || typeof authorization !== "object" || Array.isArray(authorization) ||
+        Object.keys(authorization).some(field => !allowedFields.has(field)) ||
+        !guidString(authorization.id) || !guidString(authorization.empresaId) ||
+        !guidString(authorization.filialId) || !guidString(authorization.caixaId) ||
+        !guidString(authorization.operacaoId) || !guidString(authorization.operadorId) ||
+        !guidString(authorization.snapshotId) ||
+        typeof authorization.emitidaEmUtc !== "string" ||
+        typeof authorization.expiraEmUtc !== "string" ||
+        !Number.isFinite(Date.parse(authorization.emitidaEmUtc)) ||
+        !Number.isFinite(Date.parse(authorization.expiraEmUtc)) ||
+        Date.parse(authorization.expiraEmUtc) <= Date.parse(authorization.emitidaEmUtc) ||
+        Date.parse(authorization.expiraEmUtc) - Date.parse(authorization.emitidaEmUtc) !== 8 * 60 * 60 * 1000 ||
+        authorization.limiteVendas !== 20 ||
+        authorization.limiteValorTotal !== 2000 ||
+        !Array.isArray(authorization.formasPagamento) ||
+        JSON.stringify(authorization.formasPagamento) !== JSON.stringify([1, 3, 4]) ||
+        ["permitePagamentoDividido", "exigeRecebidoDinheiro",
+            "exigeRecebidoCredito", "exigeRecebidoDebito"].some(field =>
+            authorization[field] !== undefined && typeof authorization[field] !== "boolean") ||
+        typeof authorization.concessaoProtegida !== "string" ||
+        !authorization.concessaoProtegida || authorization.concessaoProtegida.length > 8192)
+        throw new TypeError("A concessão offline é inválida.");
+
+    return {
+        ...authorization,
+        permitePagamentoDividido: authorization.permitePagamentoDividido ?? false,
+        exigeRecebidoDinheiro: authorization.exigeRecebidoDinheiro ?? false,
+        exigeRecebidoCredito: authorization.exigeRecebidoCredito ?? false,
+        exigeRecebidoDebito: authorization.exigeRecebidoDebito ?? false,
+        scope
+    };
+}
+
+export async function salvarAutorizacaoOffline(scope, authorization) {
+    const normalized = normalizeOfflineAuthorization(scope, authorization);
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction(OFFLINE_AUTHORIZATIONS_STORE, "readwrite");
+        transaction.objectStore(OFFLINE_AUTHORIZATIONS_STORE).put(normalized);
+        await transactionComplete(transaction);
+    } finally {
+        database.close();
+    }
+}
+
+export async function obterAutorizacaoOffline(scope) {
+    if (typeof scope !== "string" || !scope)
+        throw new TypeError("O escopo da concessão offline é inválido.");
+
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction(OFFLINE_AUTHORIZATIONS_STORE, "readonly");
+        const complete = transactionComplete(transaction);
+        const request = transaction.objectStore(OFFLINE_AUTHORIZATIONS_STORE).get(scope);
+        const authorization = await new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result ?? null);
+            request.onerror = () => reject(request.error);
+        });
+        await complete;
+        if (authorization === null || !guidString(authorization.snapshotId))
+            return null;
+
+        const { scope: storedScope, ...payload } = authorization;
+        return normalizeOfflineAuthorization(storedScope, payload);
+    } finally {
+        database.close();
+    }
+}
+
+export async function listarAutorizacoesOffline() {
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction(OFFLINE_AUTHORIZATIONS_STORE, "readonly");
+        const complete = transactionComplete(transaction);
+        const request = transaction.objectStore(OFFLINE_AUTHORIZATIONS_STORE).getAll();
+        const authorizations = await new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+        await complete;
+        return authorizations
+            .filter(authorization => guidString(authorization.snapshotId))
+            .map(({ scope, ...authorization }) =>
+            normalizeOfflineAuthorization(scope, authorization));
+    } finally {
+        database.close();
+    }
 }
 
 function guidString(value) {
@@ -45,7 +145,7 @@ function normalizePendingSale(sale) {
 
     const allowedFields = new Set([
         "id", "scope", "snapshotId", "empresaId", "filialId", "caixaId", "operacaoId", "operadorId",
-        "criadaEmUtc", "itens", "pagamentos", "total"
+        "criadaEmUtc", "itens", "pagamentos", "total", "autorizacaoOfflineId", "concessaoProtegida"
     ]);
     if (Object.keys(sale).some(field => !allowedFields.has(field)))
         throw new TypeError("A venda offline contém campos não permitidos.");
@@ -55,6 +155,10 @@ function normalizePendingSale(sale) {
         !guidString(sale.operadorId) || typeof sale.scope !== "string" || !sale.scope ||
         typeof sale.criadaEmUtc !== "string" || !Number.isFinite(Date.parse(sale.criadaEmUtc)))
         throw new TypeError("Os identificadores ou a data da venda offline são inválidos.");
+    const temAutorizacao = sale.autorizacaoOfflineId != null;
+    if (temAutorizacao !== (typeof sale.concessaoProtegida === "string" && sale.concessaoProtegida.length > 0) ||
+        (temAutorizacao && (!guidString(sale.autorizacaoOfflineId) || sale.concessaoProtegida.length > 8192)))
+        throw new TypeError("A concessão protegida vinculada à venda offline é inválida.");
     if (!Array.isArray(sale.itens) || sale.itens.length === 0 ||
         !Array.isArray(sale.pagamentos) || sale.pagamentos.length === 0 ||
         !Number.isFinite(sale.total) || sale.total <= 0)
@@ -70,7 +174,9 @@ function normalizePendingSale(sale) {
             typeof item.cortesia !== "boolean" ||
             !Number.isFinite(item.quantidade) || item.quantidade <= 0 ||
             !Number.isFinite(item.precoUnitario) || item.precoUnitario < 0 ||
-            !Number.isFinite(item.subtotal) || item.subtotal < 0)
+            !Number.isFinite(item.subtotal) || item.subtotal < 0 ||
+            (temAutorizacao && (typeof item.concessaoProdutoOffline !== "string" ||
+                !item.concessaoProdutoOffline || item.concessaoProdutoOffline.length > 8192)))
             throw new TypeError("A venda offline contém um item inválido.");
         const quantidadeValida = item.pesavel
             ? Math.abs(Math.round(item.quantidade * 10 ** item.precisaoQuantidade) /
@@ -89,7 +195,8 @@ function normalizePendingSale(sale) {
             cortesia: item.cortesia,
             quantidade: item.quantidade,
             precoUnitario: item.precoUnitario,
-            subtotal: item.subtotal
+            subtotal: item.subtotal,
+            concessaoProdutoOffline: item.concessaoProdutoOffline ?? null
         };
     });
 
@@ -128,7 +235,9 @@ function normalizePendingSale(sale) {
         criadaEmUtc: sale.criadaEmUtc,
         itens,
         pagamentos,
-        total: sale.total
+        total: sale.total,
+        autorizacaoOfflineId: sale.autorizacaoOfflineId ?? null,
+        concessaoProtegida: sale.concessaoProtegida ?? null
     };
 }
 
@@ -145,7 +254,9 @@ function salePayload(sale) {
         criadaEmUtc: sale.criadaEmUtc,
         itens: sale.itens,
         pagamentos: sale.pagamentos,
-        total: sale.total
+        total: sale.total,
+        autorizacaoOfflineId: sale.autorizacaoOfflineId ?? null,
+        concessaoProtegida: sale.concessaoProtegida ?? null
     };
 }
 

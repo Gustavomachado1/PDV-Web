@@ -23,6 +23,8 @@ builder.Services.AddScoped<ComercialService>();
 builder.Services.AddScoped<CaixaService>();
 builder.Services.AddScoped<RelatorioService>();
 builder.Services.AddScoped<PdvService>();
+builder.Services.AddScoped<AutorizacaoOfflinePdvService>();
+builder.Services.AddScoped<ProvaProdutoOfflinePdvService>();
 builder.Services.AddScoped<ClienteService>();
 builder.Services.AddScoped<UsuarioService>();
 builder.Services.AddScoped<DevolucaoService>();
@@ -42,6 +44,7 @@ builder.Services.AddAuthorization();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddSignalR();
+builder.Services.AddDataProtection();
 
 var app = builder.Build();
 app.UseMiddleware<ApiExceptionHandlingMiddleware>();

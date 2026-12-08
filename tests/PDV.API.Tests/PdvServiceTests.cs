@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
 using PDV.API.Servicos;
 using PDV.Application;
@@ -82,20 +83,234 @@ public class PdvServiceTests
         });
         await contexto.Db.SaveChangesAsync();
 
+        var snapshotId = Guid.NewGuid();
         var paginaUm = await contexto.Pdv.ObterCatalogoOfflinePaginaAsync(
-            contexto.Caixa.Id, 1, 1, CancellationToken.None);
+            contexto.Caixa.Id, snapshotId, 1, 1, CancellationToken.None);
         var paginaDois = await contexto.Pdv.ObterCatalogoOfflinePaginaAsync(
-            contexto.Caixa.Id, 2, 1, CancellationToken.None);
+            contexto.Caixa.Id, snapshotId, 2, 1, CancellationToken.None);
 
         var produtoPaginaUm = Assert.Single(paginaUm.Produtos);
         Assert.Equal(primeiro.Id, produtoPaginaUm.ProdutoId);
         Assert.Equal(8.75m, produtoPaginaUm.PrecoVenda);
         Assert.True(produtoPaginaUm.EstoqueConfigurado);
         Assert.Equal(12, produtoPaginaUm.QuantidadeEstoque);
+        Assert.False(string.IsNullOrWhiteSpace(produtoPaginaUm.ConcessaoProdutoOffline));
         Assert.True(paginaUm.TemMais);
         Assert.Equal(2, paginaDois.Pagina);
         Assert.False(paginaDois.TemMais);
         Assert.Equal(segundo.Id, Assert.Single(paginaDois.Produtos).ProdutoId);
+    }
+
+    [Fact]
+    public async Task EmiteAutorizacaoOfflineProtegidaVinculadaAoCaixaEOperador()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+
+        var snapshotId = Guid.NewGuid();
+        var autorizacao = await contexto.Pdv.EmitirAutorizacaoOfflineAsync(
+            contexto.Caixa.Id, snapshotId, CancellationToken.None);
+
+        Assert.Equal(contexto.Empresa.Id, autorizacao.EmpresaId);
+        Assert.Equal(contexto.Filial.Id, autorizacao.FilialId);
+        Assert.Equal(contexto.Caixa.Id, autorizacao.CaixaId);
+        Assert.Equal(snapshotId, autorizacao.SnapshotId);
+        Assert.Equal(20, autorizacao.LimiteVendas);
+        Assert.Equal(2000m, autorizacao.LimiteValorTotal);
+        Assert.Equal(
+            new[] { FormaPagamento.Dinheiro, FormaPagamento.Credito, FormaPagamento.Debito },
+            autorizacao.FormasPagamento);
+        Assert.Equal(TimeSpan.FromHours(8), autorizacao.ExpiraEmUtc - autorizacao.EmitidaEmUtc);
+    }
+
+    [Fact]
+    public async Task NaoEmiteAutorizacaoOfflineSemOperacaoAberta()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: false);
+
+        var erro = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.EmitirAutorizacaoOfflineAsync(
+                contexto.Caixa.Id, Guid.NewGuid(), CancellationToken.None));
+
+        Assert.Equal(409, erro.StatusCode);
+    }
+
+    [Fact]
+    public async Task SincronizaVendaOfflinePreservandoPrecoEAuditandoDivergenciaEEstoqueNegativo()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        var produto = await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 1m);
+        var snapshotId = Guid.NewGuid();
+        var autorizacao = await contexto.Pdv.EmitirAutorizacaoOfflineAsync(
+            contexto.Caixa.Id, snapshotId, CancellationToken.None);
+        var catalogo = await contexto.Pdv.ObterCatalogoOfflinePaginaAsync(
+            contexto.Caixa.Id, snapshotId, 1, 50, CancellationToken.None);
+        var produtoOffline = Assert.Single(catalogo.Produtos);
+        var operacao = await contexto.Db.OperacoesCaixa.SingleAsync();
+        var request = new VendaOfflineSincronizacaoPdvRequest(
+            Guid.NewGuid(),
+            $"filial:{contexto.Filial.Id}:caixa:{contexto.Caixa.Id}",
+            snapshotId.ToString("D"),
+            contexto.Empresa.Id,
+            contexto.Filial.Id,
+            contexto.Caixa.Id,
+            operacao.Id,
+            operacao.UsuarioAberturaId,
+            DateTime.UtcNow,
+            [
+                new VendaOfflineItemPdvRequest(
+                    produto.Id, produtoOffline.Descricao, produtoOffline.UnidadeMedida,
+                    produtoOffline.Pesavel, produtoOffline.PrecisaoQuantidade,
+                    produtoOffline.Cortesia, 2m, 10m, 20m,
+                    produtoOffline.ConcessaoProdutoOffline)
+            ],
+            [new VendaOfflinePagamentoPdvRequest((int)FormaPagamento.Dinheiro, 20m, 20m)],
+            20m,
+            autorizacao.Id,
+            autorizacao.ConcessaoProtegida);
+
+        contexto.Db.CondicoesComerciaisProdutos.Single().PrecoVenda = 12m;
+        contexto.Db.SaldosEstoque.Single().Quantidade = 1m;
+        await contexto.Db.SaveChangesAsync();
+
+        var sincronizada = await contexto.Pdv.SincronizarVendaOfflineAsync(
+            contexto.Caixa.Id, request, CancellationToken.None);
+
+        Assert.Equal(request.Id, sincronizada.VendaId);
+        Assert.Equal(20m, sincronizada.Total);
+        Assert.Equal(10m, Assert.Single(sincronizada.DivergenciasPreco).PrecoOffline);
+        Assert.Equal(12m, sincronizada.DivergenciasPreco[0].PrecoAtual);
+        Assert.Equal(-1m, Assert.Single(sincronizada.EstoquesNegativos).SaldoResultante);
+        var venda = await contexto.Db.Vendas.SingleAsync(x => x.Id == request.Id);
+        Assert.Equal(StatusVenda.Finalizada, venda.Status);
+        Assert.Equal(request.CriadaEmUtc, venda.FinalizadaEmUtc);
+        Assert.Equal(-1m, contexto.Db.SaldosEstoque.Single().Quantidade);
+        Assert.Equal(10m, contexto.Db.ItensVenda.Single(x => x.VendaId == request.Id).PrecoUnitario);
+        Assert.Contains(await contexto.Db.Auditoria.ToListAsync(),
+            x => x.Operacao == "VendaOffline.Sincronizar" && x.EntidadeId == request.Id.ToString("D"));
+    }
+
+    [Fact]
+    public async Task SincronizacaoOfflineIgualEIdempotenteERejeitaReplayDivergente()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        var produto = await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 5m);
+        var snapshotId = Guid.NewGuid();
+        var autorizacao = await contexto.Pdv.EmitirAutorizacaoOfflineAsync(
+            contexto.Caixa.Id, snapshotId, CancellationToken.None);
+        var catalogo = await contexto.Pdv.ObterCatalogoOfflinePaginaAsync(
+            contexto.Caixa.Id, snapshotId, 1, 50, CancellationToken.None);
+        var produtoOffline = Assert.Single(catalogo.Produtos);
+        var operacao = await contexto.Db.OperacoesCaixa.SingleAsync();
+        var request = new VendaOfflineSincronizacaoPdvRequest(
+            Guid.NewGuid(), $"filial:{contexto.Filial.Id}:caixa:{contexto.Caixa.Id}",
+            snapshotId.ToString("D"), contexto.Empresa.Id, contexto.Filial.Id,
+            contexto.Caixa.Id, operacao.Id, operacao.UsuarioAberturaId, DateTime.UtcNow,
+            [new VendaOfflineItemPdvRequest(
+                produto.Id, produtoOffline.Descricao, produtoOffline.UnidadeMedida,
+                produtoOffline.Pesavel, produtoOffline.PrecisaoQuantidade, produtoOffline.Cortesia,
+                1m, 10m, 10m, produtoOffline.ConcessaoProdutoOffline)],
+            [new VendaOfflinePagamentoPdvRequest((int)FormaPagamento.Dinheiro, 10m, 10m)],
+            10m, autorizacao.Id, autorizacao.ConcessaoProtegida);
+
+        var primeira = await contexto.Pdv.SincronizarVendaOfflineAsync(
+            contexto.Caixa.Id, request, CancellationToken.None);
+        var repetida = await contexto.Pdv.SincronizarVendaOfflineAsync(
+            contexto.Caixa.Id, request, CancellationToken.None);
+        var erro = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.SincronizarVendaOfflineAsync(contexto.Caixa.Id,
+                request with
+                {
+                    Pagamentos = [new VendaOfflinePagamentoPdvRequest(
+                        (int)FormaPagamento.Dinheiro, 9m, 9m)]
+                }, CancellationToken.None));
+
+        Assert.Equal(primeira.VendaId, repetida.VendaId);
+        Assert.Equal(primeira.SincronizadaEmUtc, repetida.SincronizadaEmUtc);
+        Assert.Equal(primeira.Total, repetida.Total);
+        Assert.Equal(primeira.DivergenciasPreco, repetida.DivergenciasPreco);
+        Assert.Equal(primeira.EstoquesNegativos, repetida.EstoquesNegativos);
+        Assert.Equal(409, erro.StatusCode);
+        Assert.Single(await contexto.Db.Vendas.Where(x => x.Id == request.Id).ToListAsync());
+        Assert.Single(await contexto.Db.PagamentosVenda.Where(x => x.VendaId == request.Id).ToListAsync());
+        Assert.Equal(4m, contexto.Db.SaldosEstoque.Single().Quantidade);
+    }
+
+    [Fact]
+    public async Task SincronizacaoOfflineRejeitaPrecoAdulteradoMesmoComTotalConsistente()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        var produto = await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 5m);
+        var snapshotId = Guid.NewGuid();
+        var autorizacao = await contexto.Pdv.EmitirAutorizacaoOfflineAsync(
+            contexto.Caixa.Id, snapshotId, CancellationToken.None);
+        var catalogo = await contexto.Pdv.ObterCatalogoOfflinePaginaAsync(
+            contexto.Caixa.Id, snapshotId, 1, 50, CancellationToken.None);
+        var produtoOffline = Assert.Single(catalogo.Produtos);
+        var operacao = await contexto.Db.OperacoesCaixa.SingleAsync();
+        var request = new VendaOfflineSincronizacaoPdvRequest(
+            Guid.NewGuid(), $"filial:{contexto.Filial.Id}:caixa:{contexto.Caixa.Id}",
+            snapshotId.ToString("D"), contexto.Empresa.Id, contexto.Filial.Id,
+            contexto.Caixa.Id, operacao.Id, operacao.UsuarioAberturaId, DateTime.UtcNow,
+            [new VendaOfflineItemPdvRequest(
+                produto.Id, produtoOffline.Descricao, produtoOffline.UnidadeMedida,
+                produtoOffline.Pesavel, produtoOffline.PrecisaoQuantidade, produtoOffline.Cortesia,
+                1m, 10m, 10m, produtoOffline.ConcessaoProdutoOffline)],
+            [new VendaOfflinePagamentoPdvRequest((int)FormaPagamento.Dinheiro, 10m, 10m)],
+            10m, autorizacao.Id, autorizacao.ConcessaoProtegida);
+        var adulterada = request with
+        {
+            Itens = [request.Itens[0] with { PrecoUnitario = 9m, Subtotal = 9m }],
+            Pagamentos = [new VendaOfflinePagamentoPdvRequest(
+                (int)FormaPagamento.Dinheiro, 9m, 9m)],
+            Total = 9m
+        };
+
+        var erro = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.SincronizarVendaOfflineAsync(
+                contexto.Caixa.Id, adulterada, CancellationToken.None));
+
+        Assert.Equal(409, erro.StatusCode);
+        Assert.Empty(await contexto.Db.Vendas.Where(x => x.Id == request.Id).ToListAsync());
+        Assert.Equal(5m, contexto.Db.SaldosEstoque.Single().Quantidade);
+    }
+
+    [Fact]
+    public async Task RenovarConcessaoNaoRedefineLimiteAcumuladoDaOperacao()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        var produto = await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 500m);
+        var operacao = await contexto.Db.OperacoesCaixa.SingleAsync();
+
+        var primeiroSnapshot = Guid.NewGuid();
+        var primeiraAutorizacao = await contexto.Pdv.EmitirAutorizacaoOfflineAsync(
+            contexto.Caixa.Id, primeiroSnapshot, CancellationToken.None);
+        var primeiroCatalogo = await contexto.Pdv.ObterCatalogoOfflinePaginaAsync(
+            contexto.Caixa.Id, primeiroSnapshot, 1, 50, CancellationToken.None);
+        var primeiroProduto = Assert.Single(primeiroCatalogo.Produtos);
+        var primeiraVenda = CriarVendaOffline(
+            contexto, operacao, produto, primeiroProduto, primeiroSnapshot,
+            primeiraAutorizacao, quantidade: 200m, total: 2000m);
+        await contexto.Pdv.SincronizarVendaOfflineAsync(
+            contexto.Caixa.Id, primeiraVenda, CancellationToken.None);
+
+        var segundoSnapshot = Guid.NewGuid();
+        var segundaAutorizacao = await contexto.Pdv.EmitirAutorizacaoOfflineAsync(
+            contexto.Caixa.Id, segundoSnapshot, CancellationToken.None);
+        var segundoCatalogo = await contexto.Pdv.ObterCatalogoOfflinePaginaAsync(
+            contexto.Caixa.Id, segundoSnapshot, 1, 50, CancellationToken.None);
+        var segundoProduto = Assert.Single(segundoCatalogo.Produtos);
+        var segundaVenda = CriarVendaOffline(
+            contexto, operacao, produto, segundoProduto, segundoSnapshot,
+            segundaAutorizacao, quantidade: 1m, total: 10m);
+
+        var erro = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.SincronizarVendaOfflineAsync(
+                contexto.Caixa.Id, segundaVenda, CancellationToken.None));
+
+        Assert.Equal(409, erro.StatusCode);
+        Assert.Single(await contexto.Db.Vendas.Where(x => x.Id == primeiraVenda.Id).ToListAsync());
+        Assert.Empty(await contexto.Db.Vendas.Where(x => x.Id == segundaVenda.Id).ToListAsync());
+        Assert.Equal(300m, contexto.Db.SaldosEstoque.Single().Quantidade);
     }
 
     [Fact]
@@ -662,6 +877,37 @@ public class PdvServiceTests
             .SingleAsync());
     }
 
+    private static VendaOfflineSincronizacaoPdvRequest CriarVendaOffline(
+        ContextoTeste contexto,
+        OperacaoCaixa operacao,
+        Produto produto,
+        ProdutoConsultaPdvDto produtoOffline,
+        Guid snapshotId,
+        AutorizacaoOfflinePdvDto autorizacao,
+        decimal quantidade,
+        decimal total)
+        => new(
+            Guid.NewGuid(),
+            $"filial:{contexto.Filial.Id}:caixa:{contexto.Caixa.Id}",
+            snapshotId.ToString("D"),
+            contexto.Empresa.Id,
+            contexto.Filial.Id,
+            contexto.Caixa.Id,
+            operacao.Id,
+            operacao.UsuarioAberturaId,
+            DateTime.UtcNow,
+            [
+                new VendaOfflineItemPdvRequest(
+                    produto.Id, produtoOffline.Descricao, produtoOffline.UnidadeMedida,
+                    produtoOffline.Pesavel, produtoOffline.PrecisaoQuantidade,
+                    produtoOffline.Cortesia, quantidade, produtoOffline.PrecoVenda!.Value,
+                    total, produtoOffline.ConcessaoProdutoOffline)
+            ],
+            [new VendaOfflinePagamentoPdvRequest((int)FormaPagamento.Dinheiro, total, total)],
+            total,
+            autorizacao.Id,
+            autorizacao.ConcessaoProtegida);
+
     private static async Task<ContextoTeste> CriarContextoAsync(bool comCaixaAberto)
     {
         var empresa = new Empresa { Codigo = "EMPRESA", RazaoSocial = "Empresa de teste", Cnpj = "12345678000199" };
@@ -710,8 +956,12 @@ public class PdvServiceTests
         var autenticacao = new AutenticacaoService(
             db, new PasswordHasher<Usuario>(), new EmpresaContextoLogin(),
             TimeProvider.System, NullLogger<AutenticacaoService>.Instance);
+        var protectionProvider = new EphemeralDataProtectionProvider();
         var service = new PdvService(
-            db, usuarioAtual, new AutorizacaoPermissaoService(db), autenticacao, new ValeTrocaService(db));
+            db, usuarioAtual, new AutorizacaoPermissaoService(db), autenticacao,
+            new ValeTrocaService(db),
+            new AutorizacaoOfflinePdvService(protectionProvider, TimeProvider.System),
+            new ProvaProdutoOfflinePdvService(protectionProvider, TimeProvider.System));
         return new ContextoTeste(db, empresa, filial, caixa, service);
     }
 

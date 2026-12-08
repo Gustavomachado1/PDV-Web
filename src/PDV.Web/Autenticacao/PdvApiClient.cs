@@ -18,9 +18,20 @@ public sealed class PdvApiClient(
             $"api/pdv/caixas/{caixaId}/produtos?busca={Uri.EscapeDataString(busca)}", ct);
 
     public Task<CatalogoOfflinePaginaDto> ObterCatalogoOfflinePaginaAsync(
-        Guid caixaId, int pagina, CancellationToken ct = default)
+        Guid caixaId, Guid snapshotId, int pagina, CancellationToken ct = default)
         => GetAsync<CatalogoOfflinePaginaDto>(
-            $"api/pdv/caixas/{caixaId}/catalogo-offline?pagina={pagina}&tamanho=50", ct);
+            $"api/pdv/caixas/{caixaId}/catalogo-offline?snapshotId={snapshotId}&pagina={pagina}&tamanho=50", ct);
+
+    public Task<AutorizacaoOfflineDto> EmitirAutorizacaoOfflineAsync(
+        Guid caixaId, Guid snapshotId, CancellationToken ct = default)
+        => SendAsync<AutorizacaoOfflineDto>(
+            HttpMethod.Post, $"api/pdv/caixas/{caixaId}/autorizacao-offline",
+            new EmitirAutorizacaoOfflineRequest(snapshotId), ct);
+
+    public Task<VendaOfflineSincronizadaDto> SincronizarVendaOfflineAsync(
+        Guid caixaId, PDV.Web.Client.Services.OfflineSaleQueueEntry venda, CancellationToken ct = default)
+        => SendAsync<VendaOfflineSincronizadaDto>(
+            HttpMethod.Post, $"api/pdv/caixas/{caixaId}/vendas-offline/sincronizar", venda, ct);
 
     public Task<CarrinhoDto> ObterCarrinhoAsync(Guid caixaId, CancellationToken ct = default)
         => GetAsync<CarrinhoDto>($"api/pdv/caixas/{caixaId}/carrinho", ct);
@@ -182,9 +193,25 @@ public sealed class PdvApiClient(
     public sealed record ProdutoDto(
         Guid ProdutoId, string Descricao, string UnidadeMedida,
         bool Pesavel, int PrecisaoQuantidade, bool Cortesia,
-        decimal? PrecoVenda, bool EstoqueConfigurado, decimal QuantidadeEstoque, bool Disponivel);
+        decimal? PrecoVenda, bool EstoqueConfigurado, decimal QuantidadeEstoque, bool Disponivel,
+        string? ConcessaoProdutoOffline = null);
     public sealed record CatalogoOfflinePaginaDto(
         IReadOnlyList<ProdutoDto> Produtos, int Pagina, bool TemMais, DateTime GeradoEmUtc);
+    public sealed record AutorizacaoOfflineDto(
+        Guid Id, Guid EmpresaId, Guid FilialId, Guid CaixaId, Guid OperacaoId,
+        Guid OperadorId, Guid SnapshotId, DateTime EmitidaEmUtc, DateTime ExpiraEmUtc,
+        int LimiteVendas, decimal LimiteValorTotal, IReadOnlyList<int> FormasPagamento,
+        bool PermitePagamentoDividido, bool ExigeRecebidoDinheiro,
+        bool ExigeRecebidoCredito, bool ExigeRecebidoDebito, string ConcessaoProtegida);
+    public sealed record EmitirAutorizacaoOfflineRequest(Guid SnapshotId);
+    public sealed record VendaOfflineSincronizadaDto(
+        Guid VendaId, DateTime SincronizadaEmUtc, decimal Total,
+        IReadOnlyList<DivergenciaPrecoOfflineDto> DivergenciasPreco,
+        IReadOnlyList<EstoqueNegativoOfflineDto> EstoquesNegativos);
+    public sealed record DivergenciaPrecoOfflineDto(
+        Guid ProdutoId, decimal PrecoOffline, decimal? PrecoAtual, decimal Quantidade);
+    public sealed record EstoqueNegativoOfflineDto(
+        Guid ProdutoId, decimal QuantidadeVendida, decimal SaldoAnterior, decimal SaldoResultante);
     public sealed record AdicionarItemRequest(Guid ProdutoId, decimal Quantidade = 1m);
     public sealed record AtualizarQuantidadeRequest(decimal Quantidade);
     public sealed record RemoverItemRequest(

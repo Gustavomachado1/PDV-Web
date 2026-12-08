@@ -48,7 +48,9 @@ public sealed record OfflineSaleQueueEntry(
     DateTime CriadaEmUtc,
     IReadOnlyList<OfflineSaleQueueItem> Itens,
     IReadOnlyList<OfflineSaleQueuePayment> Pagamentos,
-    decimal Total);
+    decimal Total,
+    Guid? AutorizacaoOfflineId = null,
+    string? ConcessaoProtegida = null);
 
 public sealed record OfflineSaleQueueItem(
     Guid ProdutoId,
@@ -59,7 +61,8 @@ public sealed record OfflineSaleQueueItem(
     bool Cortesia,
     decimal Quantidade,
     decimal PrecoUnitario,
-    decimal Subtotal);
+    decimal Subtotal,
+    string? ConcessaoProdutoOffline = null);
 
 public sealed record OfflineSaleQueuePayment(int Forma, decimal Valor, decimal? ValorRecebido);
 
@@ -77,4 +80,6 @@ public sealed record OfflineSaleSyncedEntry(
     IReadOnlyList<OfflineSaleQueuePayment> Pagamentos,
     decimal Total,
     Guid ServerSaleId,
-    DateTime SincronizadaEmUtc);
+    DateTime SincronizadaEmUtc,
+    Guid? AutorizacaoOfflineId = null,
+    string? ConcessaoProtegida = null);

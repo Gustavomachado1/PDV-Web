@@ -45,7 +45,7 @@ O desenvolvimento seguirá o escopo aprovado para o MVP, mantendo funcionalidade
 | GitHub Copilot | Assistência ao desenvolvimento |
 | ChatGPT | Apoio à arquitetura, requisitos, documentação e revisão |
 
-A frente de caixa offline usará uma PWA no navegador. O shell instalável e o aviso de conexão estão implementados; vendas offline ainda dependem da adaptação do PDV para execução e persistência locais.
+A frente de caixa offline usa uma PWA no navegador. O catálogo e a concessão vinculada ao snapshot são protegidos por provas emitidas pelo servidor; vendas locais ficam em fila persistente e podem ser sincronizadas pela tela online do mesmo caixa. O servidor preserva o preço assinado, registra divergências e saldo negativo, e rejeita reenvios divergentes. A operação segue experimental: a sincronização exige a operação original ainda aberta, autorização gerencial offline e proteção contra perda do armazenamento local continuam pendentes, e as chaves de Data Protection precisam de armazenamento durável antes de produção.
 
 ## 3. Arquitetura da solução
 
@@ -182,7 +182,7 @@ As operações devem respeitar as regras de autorização, o isolamento entre em
 - Gestão de usuários com cadastro e edição, seleção de perfil e filiais, status ativo/bloqueado/inativo, redefinição administrativa de senha e PIN numérico de 4 a 8 dígitos. O backend valida a permissão `usuarios.gerenciar`, mantém o isolamento por empresa, armazena senhas e PINs somente como hash, limpa bloqueios temporários e encerra sessões antigas ao redefinir uma senha. O PIN pode autorizar remoções de itens e retomadas com estoque insuficiente no caixa. Limita novos cadastros pela assinatura e encerra sessões ao bloquear ou inativar uma conta. A atribuição de perfil não pode conceder permissões que o gestor não possui.
 - Gestão de perfis personalizados com nome, tipo e seleção das permissões disponíveis. Alterações de perfil são validadas contra as permissões efetivas do gestor e o sistema impede a remoção da permissão `usuarios.gerenciar` do próprio perfil.
 
-**Validação mais recente:** `dotnet test PDV-Web.slnx --no-restore` compilou a solução e aprovou os 105 testes (92 da API e 13 de infraestrutura).
+**Validação mais recente:** `dotnet test PDV-Web.slnx --no-restore` compilou a solução e aprovou os 110 testes (97 da API e 13 de infraestrutura).
 
 O provisionamento inicial de empresa, filial, conta Administrador, perfis, permissões e plano é feito pelo comando administrativo de execução única `--bootstrap`. Para recuperar uma assinatura ausente em um banco local já provisionado, há o comando explícito `--provisionar-assinatura-local`, restrito a Development e com confirmação do banco; ele cria a assinatura Essencial ativa sem cobrança somente para desenvolvimento local. A interface já contém operação de caixa e PDV, fechamento, relatórios, clientes, devoluções parciais e créditos vinculados ao cadastro do cliente. A política de devolução aceita prazo de 1 a 365 dias e autorização específica com justificativa para exceções. Enquanto o caixa original estiver aberto, a devolução deve ser registrada nele; depois do fechamento, ela poderá ser realizada em outro caixa aberto da mesma filial somente quando a política da empresa permitir. A página apresenta o histórico da devolução, com operador, caixa, motivo, itens, destinos e pagamentos devolvidos. Vales-troca agora podem ser emitidos na devolução, consultados por código no caixa e usados como pagamento; uso parcial emite um novo vale com o mesmo vencimento, e cancelamento/devolução restauram o saldo no vale original. O prazo padrão é 180 dias e é configurável por empresa. Consulte o [guia técnico](documentation/documentation/README.md) para conferir o banco e executar comandos com segurança.
 
@@ -210,7 +210,7 @@ dotnet run --project src\PDV.API\PDV.API.csproj -- --seed-catalogo-padrao --conf
 
 O seed não substitui nem exclui cadastros existentes. Códigos removidos do cadastro ativo permanecem preservados e auditáveis, e não podem ser reutilizados por outro produto da empresa. Não execute a migração nem o seed sem backup, validação do ambiente e autorização de quem administra o banco.
 
-O armazenamento de tickets de autenticação da interface web é mantido em memória e atende à configuração atual de instância única. Execuções com múltiplas instâncias ou que precisem sobreviver a reinícios exigirão armazenamento distribuído compartilhado e um chaveiro compartilhado de ASP.NET Core Data Protection. Consulte [a documentação da autenticação web](documentation/documentation/04-AUTENTICACAO-WEB.md).
+O armazenamento de tickets de autenticação da interface web é mantido em memória e atende à configuração atual de instância única. Execuções com múltiplas instâncias ou que precisem sobreviver a reinícios exigirão armazenamento distribuído compartilhado e um chaveiro compartilhado de ASP.NET Core Data Protection. A autorização offline da API também usa Data Protection; antes de habilitar a sincronização em produção, as chaves deverão ter armazenamento durável e compartilhado entre as instâncias. Consulte [a documentação da autenticação web](documentation/documentation/04-AUTENTICACAO-WEB.md).
 
 ## 7. Roadmap de desenvolvimento
 
@@ -220,7 +220,7 @@ O armazenamento de tickets de autenticação da interface web é mantido em mem�
 | 2 | Produtos, cadastros e estoque | Parcialmente implementada; catálogo, estoque, inventário, condições comerciais por filial e consulta de produtos no PDV disponíveis |
 | 3 | Gestão de caixa e relatórios | Caixa, movimentações, fechamento, histórico e relatórios básicos implementados |
 | 4 | Clientes, devoluções e créditos | Cadastro/histórico, devoluções parciais, créditos e fluxo base de vales-troca implementados; controles adicionais do escopo ainda pendentes |
-| 5 | Operação offline | Shell PWA, snapshot local do catálogo e base persistente de fila implementados; experiência de venda offline e sincronização idempotente pendentes. Limites e conciliação de divergências definidos no Escopo do MVP |
+| 5 | Operação offline | Shell PWA, snapshot e concessão assinados, fila persistente, endpoint de sincronização e envio pela tela online implementados. O servidor aplica os limites por operação, preserva o preço e audita divergências/estoque negativo; replays idênticos são idempotentes. Autorização gerencial offline, tratamento de vendas após fechamento, proteção do armazenamento local e homologação ponta a ponta permanecem pendentes. Nenhuma migration foi necessária ou aplicada nesta etapa. |
 | 6 | Recursos complementares, IA, assinaturas e notificações | Planejada |
 
 A implementação seguirá a sequência estabelecida no documento oficial de Escopo do MVP.
@@ -231,7 +231,7 @@ A implementação seguirá a sequência estabelecida no documento oficial de Esc
 2. Completar os controles de vales-troca previstos no escopo, incluindo abrangência configurável por filial/rede, consulta por cliente e limite de tentativas.
 3. Implementar os itens restantes de produtos e caixa, como preparação fiscal, promoções, transferências entre caixas, troca de operador e fechamento às cegas.
 4. Restringir UPDATE e DELETE na tabela de auditoria também por meio das permissões do banco de dados.
-5. Integrar a fila local ao PDV e implementar bootstrap offline e sincronização idempotente; os limites e a conciliação de divergências estão definidos no Escopo do MVP.
+5. Implementar a autorização gerencial previamente sincronizada, definir a reconciliação de vendas que permaneçam pendentes após o fechamento do caixa e completar os controles de proteção/recuperação do armazenamento local.
 
 ## 9. Documentação oficial
 

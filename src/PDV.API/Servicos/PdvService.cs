@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using System.Data;
+using System.Security.Cryptography;
+using System.Text.Json;
 using PDV.API.Servicos;
 using PDV.Application;
 using PDV.Domain;
@@ -12,7 +14,9 @@ public sealed class PdvService(
     IUsuarioAtual usuarioAtual,
     AutorizacaoPermissaoService autorizacao,
     AutenticacaoService autenticacao,
-    ValeTrocaService valesTroca)
+    ValeTrocaService valesTroca,
+    AutorizacaoOfflinePdvService autorizacaoOffline,
+    ProvaProdutoOfflinePdvService provaProdutoOffline)
 {
     public async Task<IReadOnlyList<OperacaoAbertaPdvDto>> ListarMinhasOperacoesAbertasAsync(CancellationToken ct)
     {
@@ -196,14 +200,16 @@ public sealed class PdvService(
     }
 
     public async Task<CatalogoOfflinePaginaPdvDto> ObterCatalogoOfflinePaginaAsync(
-        Guid caixaId, int pagina, int tamanho, CancellationToken ct)
+        Guid caixaId, Guid snapshotId, int pagina, int tamanho, CancellationToken ct)
     {
+        if (snapshotId == Guid.Empty)
+            throw PdvException.Validacao("Informe um identificador válido para o snapshot offline.", "snapshotId");
         if (pagina is < 1 or > 10000)
             throw PdvException.Validacao("A página do catálogo deve estar entre 1 e 10.000.", "pagina");
         if (tamanho is < 1 or > 50)
             throw PdvException.Validacao("O tamanho da página deve estar entre 1 e 50 produtos.", "tamanho");
 
-        var (_, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
         var produtos = await db.Produtos.AsNoTracking()
             .Where(x => x.Status == StatusProduto.Ativo && !x.UsoInterno)
             .OrderBy(x => x.Descricao)
@@ -250,7 +256,323 @@ public sealed class PdvService(
                 saldo?.Disponivel ?? false);
         }).ToArray();
 
-        return new CatalogoOfflinePaginaPdvDto(itens, pagina, temMais, DateTime.UtcNow);
+        var itensComProva = itens.Select(item => item with
+        {
+            ConcessaoProdutoOffline = provaProdutoOffline.Emitir(
+                operacao.EmpresaId, operacao.FilialId, caixaId, operacao.Id,
+                usuarioId, snapshotId, item)
+        }).ToArray();
+
+        return new CatalogoOfflinePaginaPdvDto(itensComProva, pagina, temMais, DateTime.UtcNow);
+    }
+
+    public async Task<AutorizacaoOfflinePdvDto> EmitirAutorizacaoOfflineAsync(
+        Guid caixaId, Guid snapshotId, CancellationToken ct)
+    {
+        if (snapshotId == Guid.Empty)
+            throw PdvException.Validacao("Informe um identificador válido para o snapshot offline.", "snapshotId");
+        var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        var caixaAtivo = await db.Caixas.AsNoTracking()
+            .AnyAsync(x => x.Id == caixaId && x.Ativo, ct);
+        var filialAtiva = await db.Filiais.AsNoTracking()
+            .AnyAsync(x => x.Id == operacao.FilialId && x.Ativa, ct);
+        if (!caixaAtivo || !filialAtiva)
+            throw PdvException.Conflito("O caixa e a filial precisam estar ativos para preparar a operação offline.");
+
+        var regrasPagamento = await db.ConfiguracoesPagamentoFiliais.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.FilialId == operacao.FilialId, ct);
+
+        return autorizacaoOffline.Emitir(
+            operacao.EmpresaId, operacao.FilialId, caixaId, operacao.Id, usuarioId, snapshotId,
+            regrasPagamento?.PermitePagamentoDividido == true,
+            regrasPagamento?.ExigeRecebidoDinheiro == true,
+            regrasPagamento?.ExigeRecebidoCredito == true,
+            regrasPagamento?.ExigeRecebidoDebito == true);
+    }
+
+    public async Task<VendaOfflineSincronizadaPdvDto> SincronizarVendaOfflineAsync(
+        Guid caixaId, VendaOfflineSincronizacaoPdvRequest? request, CancellationToken ct)
+    {
+        if (request is null || request.Id == Guid.Empty || request.EmpresaId == Guid.Empty ||
+            request.FilialId == Guid.Empty || request.CaixaId != caixaId ||
+            request.OperacaoId == Guid.Empty || request.OperadorId == Guid.Empty ||
+            request.AutorizacaoOfflineId is not Guid autorizacaoId || autorizacaoId == Guid.Empty ||
+            !Guid.TryParse(request.SnapshotId, out var snapshotId) || snapshotId == Guid.Empty ||
+            request.Scope != $"filial:{request.FilialId}:caixa:{request.CaixaId}" ||
+            request.CriadaEmUtc.Kind != DateTimeKind.Utc ||
+            request.Itens is null || request.Itens.Count is < 1 or > 100 ||
+            request.Itens.Any(x => x is null) ||
+            request.Pagamentos is null || request.Pagamentos.Count is < 1 or > 3 ||
+            request.Pagamentos.Any(x => x is null) ||
+            request.Total <= 0 || request.Total > 2000m ||
+            decimal.Round(request.Total, 2, MidpointRounding.AwayFromZero) != request.Total ||
+            string.IsNullOrWhiteSpace(request.ConcessaoProtegida) ||
+            request.ConcessaoProtegida.Length > 8192)
+            throw PdvException.Validacao("A venda offline contém dados incompletos ou inválidos.");
+
+        await using var transacao = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct)
+            : null;
+
+        var usuarioId = await ExigirPermissaoAsync("caixa.consultar", ct);
+        var operacao = await db.OperacoesCaixa
+            .SingleOrDefaultAsync(x => x.Id == request.OperacaoId && x.CaixaId == caixaId, ct)
+            ?? throw PdvException.NaoEncontrado("A operação de caixa da venda offline não foi encontrada.");
+        if (request.EmpresaId != operacao.EmpresaId || request.FilialId != operacao.FilialId ||
+            request.OperadorId != operacao.UsuarioAberturaId || usuarioId != request.OperadorId ||
+            !await db.UsuariosFiliais.AnyAsync(
+                x => x.UsuarioId == usuarioId && x.FilialId == operacao.FilialId, ct))
+            throw PdvException.NaoEncontrado("A venda offline não pertence a uma operação disponível para este usuário.");
+
+        var payloadHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request)));
+        var registroIdempotencia = await db.Auditoria.IgnoreQueryFilters()
+            .SingleOrDefaultAsync(x => x.Id == request.Id, ct);
+        if (registroIdempotencia is not null)
+        {
+            if (registroIdempotencia.EmpresaId != operacao.EmpresaId ||
+                registroIdempotencia.Operacao != "VendaOffline.Sincronizar" ||
+                registroIdempotencia.Entidade != "Venda" ||
+                registroIdempotencia.EntidadeId != request.Id.ToString("D"))
+                throw PdvException.Conflito("O identificador offline já está associado a outro registro.");
+
+            var registro = LerAuditoriaSincronizacao(registroIdempotencia);
+            if (registro.HashPayload != payloadHash || registro.OperacaoId != operacao.Id ||
+                registro.AutorizacaoOfflineId != autorizacaoId)
+                throw PdvException.Conflito("A venda offline já foi sincronizada com outros dados.");
+
+            var respostaRepetida = CriarRespostaSincronizacao(registro);
+            if (transacao is not null)
+                await transacao.CommitAsync(ct);
+            return respostaRepetida;
+        }
+
+        if (await db.Vendas.IgnoreQueryFilters().AnyAsync(x => x.Id == request.Id, ct))
+            throw PdvException.Conflito("O identificador offline já está associado a outra venda.");
+
+        if (operacao.EncerradoEmUtc is not null)
+            throw PdvException.Conflito(
+                "A operação precisa estar aberta e autenticada pelo operador original para sincronizar a venda.");
+
+        if (!autorizacaoOffline.TentarValidarVenda(
+                request.ConcessaoProtegida, operacao.EmpresaId, operacao.FilialId,
+                caixaId, operacao.Id, request.OperadorId, snapshotId,
+                request.CriadaEmUtc, out var concessao) ||
+            concessao is null || concessao.Id != autorizacaoId)
+            throw PdvException.Conflito("A concessão offline não autoriza esta venda ou seu horário.");
+
+        var formas = new HashSet<FormaPagamento>();
+        foreach (var pagamento in request.Pagamentos)
+        {
+            if (!Enum.IsDefined(typeof(FormaPagamento), pagamento.Forma) ||
+                pagamento.Forma is not (int)FormaPagamento.Dinheiro and
+                    not (int)FormaPagamento.Credito and not (int)FormaPagamento.Debito ||
+                !concessao.FormasPagamento.Contains((FormaPagamento)pagamento.Forma) ||
+                !formas.Add((FormaPagamento)pagamento.Forma) ||
+                pagamento.Valor <= 0 || pagamento.Valor > 999999999999m ||
+                decimal.Round(pagamento.Valor, 2, MidpointRounding.AwayFromZero) != pagamento.Valor ||
+                (pagamento.ValorRecebido is decimal recebido &&
+                    (recebido < pagamento.Valor || recebido > 999999999999m ||
+                     (pagamento.Forma != (int)FormaPagamento.Dinheiro && recebido != pagamento.Valor))))
+                throw PdvException.Validacao("A venda offline contém uma forma ou valor de pagamento inválido.", "pagamentos");
+
+            var exigeRecebido = pagamento.Forma switch
+            {
+                (int)FormaPagamento.Dinheiro => concessao.ExigeRecebidoDinheiro,
+                (int)FormaPagamento.Credito => concessao.ExigeRecebidoCredito,
+                (int)FormaPagamento.Debito => concessao.ExigeRecebidoDebito,
+                _ => false
+            };
+            if (exigeRecebido && pagamento.ValorRecebido is null)
+                throw PdvException.Validacao("Informe o valor recebido exigido pela configuração da filial.", "pagamentos");
+        }
+
+        if (request.Pagamentos.Count > 1 && !concessao.PermitePagamentoDividido)
+            throw PdvException.Conflito("O pagamento dividido não estava habilitado quando os dados offline foram preparados.");
+
+        var produtoIds = new HashSet<Guid>();
+        var provasProdutos = new List<(VendaOfflineItemPdvRequest Item, ProdutoOfflinePdv Prova)>();
+        foreach (var item in request.Itens)
+        {
+            if (item.ProdutoId == Guid.Empty || !produtoIds.Add(item.ProdutoId) ||
+                string.IsNullOrWhiteSpace(item.Descricao) || item.Descricao.Length > 200 ||
+                string.IsNullOrWhiteSpace(item.UnidadeMedida) || item.UnidadeMedida.Length > 30 ||
+                item.PrecisaoQuantidade is < 0 or > 6 ||
+                item.Quantidade <= 0 || item.Quantidade > 999999999999m ||
+                item.PrecoUnitario < 0 || item.PrecoUnitario > 999999999999m ||
+                item.Subtotal < 0 ||
+                decimal.Round(item.PrecoUnitario, 2, MidpointRounding.AwayFromZero) != item.PrecoUnitario ||
+                decimal.Round(item.Quantidade, item.Pesavel ? item.PrecisaoQuantidade : 0,
+                    MidpointRounding.AwayFromZero) != item.Quantidade ||
+                decimal.Round(item.Quantidade * item.PrecoUnitario, 2,
+                    MidpointRounding.AwayFromZero) != item.Subtotal ||
+                !provaProdutoOffline.TentarValidarVenda(
+                    item.ConcessaoProdutoOffline, operacao.EmpresaId, operacao.FilialId,
+                    caixaId, operacao.Id, request.OperadorId, snapshotId,
+                    request.CriadaEmUtc, out var prova) ||
+                prova is null || prova.ProdutoId != item.ProdutoId ||
+                prova.Descricao != item.Descricao || prova.UnidadeMedida != item.UnidadeMedida ||
+                prova.Pesavel != item.Pesavel || prova.PrecisaoQuantidade != item.PrecisaoQuantidade ||
+                prova.Cortesia != item.Cortesia || prova.PrecoVenda != item.PrecoUnitario)
+                throw PdvException.Conflito("Um item não corresponde ao catálogo assinado pelo servidor.");
+
+            provasProdutos.Add((item, prova));
+        }
+
+        var totalItens = request.Itens.Sum(x => x.Subtotal);
+        var totalPagamentos = request.Pagamentos.Sum(x => x.Valor);
+        if (totalItens != request.Total || totalPagamentos != request.Total)
+            throw PdvException.Validacao("O total deve corresponder aos itens e pagamentos da venda offline.");
+
+        var consumosConcessao = await db.Auditoria.AsNoTracking()
+            .Where(x => x.Entidade == "OperacaoCaixa" &&
+                x.EntidadeId == operacao.Id.ToString("D") &&
+                x.Operacao == "VendaOffline.ConsumirConcessao")
+            .ToListAsync(ct);
+        var totaisConsumidos = consumosConcessao
+            .Select(LerAuditoriaConsumoConcessao)
+            .ToArray();
+        if (totaisConsumidos.Any(x => x.OperacaoId != operacao.Id ||
+            x.AutorizacaoOfflineId == Guid.Empty || x.Total <= 0))
+            throw new InvalidOperationException("Um registro de consumo offline pertence a outra operação.");
+        if (totaisConsumidos.Length >= concessao.LimiteVendas ||
+            totaisConsumidos.Sum(x => x.Total) + request.Total > concessao.LimiteValorTotal)
+            throw PdvException.Conflito("A concessão offline atingiu seu limite de vendas ou valor.");
+
+        var produtosExistentes = await db.Produtos.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.EmpresaId == operacao.EmpresaId && produtoIds.Contains(x.Id))
+            .Select(x => x.Id)
+            .ToListAsync(ct);
+        if (produtosExistentes.Count != produtoIds.Count)
+            throw PdvException.Conflito("Um produto da venda não existe mais nesta empresa.");
+
+        var condicoesAtuais = await db.CondicoesComerciaisProdutos.AsNoTracking()
+            .Where(x => x.FilialId == operacao.FilialId && produtoIds.Contains(x.ProdutoId))
+            .ToDictionaryAsync(x => x.ProdutoId, ct);
+        var saldos = await db.SaldosEstoque
+            .Where(x => x.FilialId == operacao.FilialId && produtoIds.Contains(x.ProdutoId))
+            .ToDictionaryAsync(x => x.ProdutoId, ct);
+        if (saldos.Count != produtoIds.Count)
+            throw PdvException.Conflito("Configure o saldo de estoque dos produtos antes de sincronizar a venda.");
+
+        var divergenciasPreco = provasProdutos
+            .Where(x => !condicoesAtuais.TryGetValue(x.Item.ProdutoId, out var atual) ||
+                atual.PrecoVenda != x.Item.PrecoUnitario)
+            .Select(x => new DivergenciaPrecoOfflinePdvDto(
+                x.Item.ProdutoId,
+                x.Item.PrecoUnitario,
+                condicoesAtuais.TryGetValue(x.Item.ProdutoId, out var atual) ? atual.PrecoVenda : null,
+                x.Item.Quantidade))
+            .ToArray();
+
+        var sincronizadaEmUtc = DateTime.UtcNow;
+        var venda = new Venda
+        {
+            Id = request.Id,
+            EmpresaId = operacao.EmpresaId,
+            FilialId = operacao.FilialId,
+            OperacaoCaixaId = operacao.Id,
+            OperadorId = request.OperadorId,
+            Status = StatusVenda.Finalizada,
+            IniciadaEmUtc = request.CriadaEmUtc,
+            FinalizadaEmUtc = request.CriadaEmUtc
+        };
+        db.Vendas.Add(venda);
+
+        foreach (var (item, prova) in provasProdutos)
+        {
+            db.ItensVenda.Add(new ItemVenda
+            {
+                EmpresaId = operacao.EmpresaId,
+                FilialId = operacao.FilialId,
+                VendaId = venda.Id,
+                ProdutoId = item.ProdutoId,
+                DescricaoProduto = prova.Descricao,
+                UnidadeMedida = prova.UnidadeMedida,
+                Pesavel = prova.Pesavel,
+                PrecisaoQuantidade = prova.PrecisaoQuantidade,
+                Cortesia = prova.Cortesia,
+                Quantidade = item.Quantidade,
+                PrecoUnitario = item.PrecoUnitario,
+                Subtotal = item.Subtotal,
+                CriadoEmUtc = request.CriadaEmUtc
+            });
+        }
+
+        foreach (var pagamento in request.Pagamentos)
+            db.PagamentosVenda.Add(new PagamentoVenda
+            {
+                EmpresaId = operacao.EmpresaId,
+                FilialId = operacao.FilialId,
+                VendaId = venda.Id,
+                Forma = (FormaPagamento)pagamento.Forma,
+                Valor = pagamento.Valor,
+                ValorRecebido = pagamento.ValorRecebido,
+                CriadoEmUtc = request.CriadaEmUtc
+            });
+
+        var estoquesNegativos = new List<EstoqueNegativoOfflinePdvDto>();
+        foreach (var grupo in request.Itens.GroupBy(x => x.ProdutoId))
+        {
+            var saldo = saldos[grupo.Key];
+            var quantidade = grupo.Sum(x => x.Quantidade);
+            var anterior = saldo.Quantidade;
+            saldo.Quantidade -= quantidade;
+            if (saldo.Quantidade < 0)
+                estoquesNegativos.Add(new EstoqueNegativoOfflinePdvDto(
+                    grupo.Key, quantidade, anterior, saldo.Quantidade));
+
+            db.MovimentosEstoque.Add(new MovimentoEstoque
+            {
+                EmpresaId = operacao.EmpresaId,
+                FilialId = operacao.FilialId,
+                ProdutoId = grupo.Key,
+                SolicitanteId = request.OperadorId,
+                Tipo = TipoMovimentoEstoque.SaidaVenda,
+                Situacao = SituacaoMovimentoEstoque.Concluido,
+                Quantidade = quantidade,
+                SaldoAnterior = anterior,
+                SaldoResultante = saldo.Quantidade,
+                Justificativa = $"Venda offline {venda.Id}; sincronizada em {sincronizadaEmUtc:O}",
+                SolicitadoEmUtc = request.CriadaEmUtc,
+                ConcluidoEmUtc = sincronizadaEmUtc
+            });
+        }
+
+        var registroAuditoria = new AuditoriaVendaOfflinePdv(
+            request.Id, payloadHash, operacao.Id, autorizacaoId, request.Total,
+            request.CriadaEmUtc, sincronizadaEmUtc, divergenciasPreco, estoquesNegativos);
+        db.Auditoria.Add(new RegistroAuditoria
+        {
+            Id = request.Id,
+            EmpresaId = operacao.EmpresaId,
+            FilialId = operacao.FilialId,
+            UsuarioId = request.OperadorId,
+            Operacao = "VendaOffline.Sincronizar",
+            Entidade = "Venda",
+            EntidadeId = request.Id.ToString("D"),
+            ValoresPosteriores = JsonSerializer.Serialize(registroAuditoria),
+            OcorridoEmUtc = request.CriadaEmUtc,
+            RecebidoEmUtc = sincronizadaEmUtc
+        });
+        db.Auditoria.Add(new RegistroAuditoria
+        {
+            EmpresaId = operacao.EmpresaId,
+            FilialId = operacao.FilialId,
+            UsuarioId = request.OperadorId,
+            Operacao = "VendaOffline.ConsumirConcessao",
+            Entidade = "OperacaoCaixa",
+            EntidadeId = operacao.Id.ToString("D"),
+            ValoresPosteriores = JsonSerializer.Serialize(new AuditoriaConsumoConcessaoOfflinePdv(
+                request.Id, autorizacaoId, operacao.Id, request.Total, payloadHash)),
+            OcorridoEmUtc = request.CriadaEmUtc,
+            RecebidoEmUtc = sincronizadaEmUtc
+        });
+
+        await db.SaveChangesAsync(ct);
+        if (transacao is not null)
+            await transacao.CommitAsync(ct);
+
+        return CriarRespostaSincronizacao(registroAuditoria);
     }
 
     public async Task<CarrinhoPdvDto> ObterCarrinhoAsync(Guid caixaId, CancellationToken ct)
@@ -875,6 +1197,39 @@ public sealed class PdvService(
         return (usuarioId, operacao);
     }
 
+    private static AuditoriaVendaOfflinePdv LerAuditoriaSincronizacao(RegistroAuditoria registro)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<AuditoriaVendaOfflinePdv>(registro.ValoresPosteriores ?? "")
+                ?? throw new InvalidOperationException("O registro de idempotência da venda offline está incompleto.");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException("O registro de idempotência da venda offline está inválido.", ex);
+        }
+    }
+
+    private static AuditoriaConsumoConcessaoOfflinePdv LerAuditoriaConsumoConcessao(
+        RegistroAuditoria registro)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<AuditoriaConsumoConcessaoOfflinePdv>(
+                    registro.ValoresPosteriores ?? "")
+                ?? throw new InvalidOperationException("O registro de consumo da concessão offline está incompleto.");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException("O registro de consumo da concessão offline está inválido.", ex);
+        }
+    }
+
+    private static VendaOfflineSincronizadaPdvDto CriarRespostaSincronizacao(
+        AuditoriaVendaOfflinePdv registro)
+        => new(registro.VendaId, registro.SincronizadaEmUtc, registro.Total,
+            registro.DivergenciasPreco, registro.EstoquesNegativos);
+
     private async Task<Guid> ExigirPermissaoAsync(string codigo, CancellationToken ct)
     {
         var usuarioId = usuarioAtual.UsuarioId is Guid id && id != Guid.Empty
@@ -903,9 +1258,11 @@ public sealed record OperacaoAbertaPdvDto(
 public sealed record ProdutoConsultaPdvDto(
     Guid ProdutoId, string Descricao, string UnidadeMedida,
     bool Pesavel, int PrecisaoQuantidade, bool Cortesia,
-    decimal? PrecoVenda, bool EstoqueConfigurado, decimal QuantidadeEstoque, bool Disponivel);
+    decimal? PrecoVenda, bool EstoqueConfigurado, decimal QuantidadeEstoque, bool Disponivel,
+    string? ConcessaoProdutoOffline = null);
 public sealed record CatalogoOfflinePaginaPdvDto(
     IReadOnlyList<ProdutoConsultaPdvDto> Produtos, int Pagina, bool TemMais, DateTime GeradoEmUtc);
+public sealed record EmitirAutorizacaoOfflinePdvRequest(Guid SnapshotId);
 public sealed record AdicionarItemPdvRequest(Guid ProdutoId, decimal Quantidade = 1m);
 public sealed record AtualizarQuantidadePdvRequest(decimal Quantidade);
 public sealed record CarrinhoPdvDto(Guid? VendaId, IReadOnlyList<ItemCarrinhoPdvDto> Itens, decimal Total);
@@ -933,6 +1290,55 @@ public sealed record ValeTrocaEmitidoPdvDto(string Codigo, Guid ValeTrocaId);
 public sealed record FinalizarVendaPdvDto(Guid VendaId, DateTime FinalizadaEmUtc, decimal Total, decimal Troco,
     IReadOnlyList<ItemComprovantePdvDto> Itens, IReadOnlyList<PagamentoComprovantePdvDto> Pagamentos,
     IReadOnlyList<ValeTrocaEmitidoPdvDto> ValesTrocaEmitidos);
+public sealed record VendaOfflineSincronizacaoPdvRequest(
+    Guid Id,
+    string Scope,
+    string SnapshotId,
+    Guid EmpresaId,
+    Guid FilialId,
+    Guid CaixaId,
+    Guid OperacaoId,
+    Guid OperadorId,
+    DateTime CriadaEmUtc,
+    IReadOnlyList<VendaOfflineItemPdvRequest> Itens,
+    IReadOnlyList<VendaOfflinePagamentoPdvRequest> Pagamentos,
+    decimal Total,
+    Guid? AutorizacaoOfflineId,
+    string? ConcessaoProtegida);
+public sealed record VendaOfflineItemPdvRequest(
+    Guid ProdutoId,
+    string Descricao,
+    string UnidadeMedida,
+    bool Pesavel,
+    int PrecisaoQuantidade,
+    bool Cortesia,
+    decimal Quantidade,
+    decimal PrecoUnitario,
+    decimal Subtotal,
+    string? ConcessaoProdutoOffline);
+public sealed record VendaOfflinePagamentoPdvRequest(int Forma, decimal Valor, decimal? ValorRecebido);
+public sealed record VendaOfflineSincronizadaPdvDto(
+    Guid VendaId,
+    DateTime SincronizadaEmUtc,
+    decimal Total,
+    IReadOnlyList<DivergenciaPrecoOfflinePdvDto> DivergenciasPreco,
+    IReadOnlyList<EstoqueNegativoOfflinePdvDto> EstoquesNegativos);
+public sealed record DivergenciaPrecoOfflinePdvDto(
+    Guid ProdutoId, decimal PrecoOffline, decimal? PrecoAtual, decimal Quantidade);
+public sealed record EstoqueNegativoOfflinePdvDto(
+    Guid ProdutoId, decimal QuantidadeVendida, decimal SaldoAnterior, decimal SaldoResultante);
+internal sealed record AuditoriaVendaOfflinePdv(
+    Guid VendaId,
+    string HashPayload,
+    Guid OperacaoId,
+    Guid AutorizacaoOfflineId,
+    decimal Total,
+    DateTime OcorridaEmUtc,
+    DateTime SincronizadaEmUtc,
+    IReadOnlyList<DivergenciaPrecoOfflinePdvDto> DivergenciasPreco,
+    IReadOnlyList<EstoqueNegativoOfflinePdvDto> EstoquesNegativos);
+internal sealed record AuditoriaConsumoConcessaoOfflinePdv(
+    Guid VendaId, Guid AutorizacaoOfflineId, Guid OperacaoId, decimal Total, string HashPayload);
 
 public sealed class PdvException(int statusCode, string mensagem, string campo = "pdv") : Exception(mensagem)
 {

@@ -13,9 +13,32 @@ public static class PdvEndpoints
             Guid caixaId, string? busca, PdvService pdv, CancellationToken ct) =>
             await ExecutarAsync(async () => Results.Ok(await pdv.BuscarProdutosAsync(caixaId, busca, ct))));
         grupo.MapGet("/caixas/{caixaId:guid}/catalogo-offline", async (
-            Guid caixaId, int? pagina, int? tamanho, PdvService pdv, CancellationToken ct) =>
-            await ExecutarAsync(async () => Results.Ok(await pdv.ObterCatalogoOfflinePaginaAsync(
-                caixaId, pagina ?? 1, tamanho ?? 50, ct))));
+            Guid caixaId, Guid snapshotId, int? pagina, int? tamanho,
+            HttpContext http, PdvService pdv, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            http.Response.Headers.Pragma = "no-cache";
+            return await ExecutarAsync(async () => Results.Ok(await pdv.ObterCatalogoOfflinePaginaAsync(
+                caixaId, snapshotId, pagina ?? 1, tamanho ?? 50, ct)));
+        });
+        grupo.MapPost("/caixas/{caixaId:guid}/autorizacao-offline", async (
+            Guid caixaId, EmitirAutorizacaoOfflinePdvRequest request,
+            HttpContext http, PdvService pdv, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            http.Response.Headers.Pragma = "no-cache";
+            return await ExecutarAsync(async () =>
+                Results.Ok(await pdv.EmitirAutorizacaoOfflineAsync(caixaId, request.SnapshotId, ct)));
+        });
+        grupo.MapPost("/caixas/{caixaId:guid}/vendas-offline/sincronizar", async (
+            Guid caixaId, VendaOfflineSincronizacaoPdvRequest request,
+            HttpContext http, PdvService pdv, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            http.Response.Headers.Pragma = "no-cache";
+            return await ExecutarAsync(async () =>
+                Results.Ok(await pdv.SincronizarVendaOfflineAsync(caixaId, request, ct)));
+        });
         grupo.MapGet("/caixas/{caixaId:guid}/carrinho", async (
             Guid caixaId, PdvService pdv, CancellationToken ct) =>
             await ExecutarAsync(async () => Results.Ok(await pdv.ObterCarrinhoAsync(caixaId, ct))));

@@ -2,6 +2,7 @@
 @attribute [Authorize]
 @using System.Globalization
 @using Microsoft.AspNetCore.Components.Routing
+@using PDV.Web.Client.Services
 @using PDV.Web.Autenticacao
 @inject PdvApiClient ApiPdv
 @inject IJSRuntime JS
@@ -55,13 +56,24 @@ else
         <section class="card mb-4 border-info">
             <div class="card-body">
                 <h2 class="h5">Catálogo para uso offline</h2>
-                <p class="mb-2">Salve neste navegador os produtos, preços e estoque da filial. O catálogo expira em 8 horas; vendas offline ainda não estão habilitadas.</p>
+                <p class="mb-2">Salve neste navegador o catálogo e a concessão do caixa, válidos por até 8 horas. Ao reconectar, sincronize as vendas pendentes por este mesmo caixa; divergências de preço e estoque negativo serão auditados.</p>
                 <button class="btn btn-outline-primary" @onclick="PrepararCatalogoOfflineAsync" disabled="@_preparandoCatalogo">
-                    @(_preparandoCatalogo ? "Salvando catálogo..." : "Preparar catálogo offline")
+                    @(_preparandoCatalogo ? "Preparando dados offline..." : "Preparar dados offline")
+                </button>
+                <button class="btn btn-outline-success ms-2" @onclick="SincronizarVendasOfflineAsync" disabled="@_sincronizandoOffline">
+                    @(_sincronizandoOffline ? "Sincronizando..." : "Sincronizar vendas pendentes")
                 </button>
                 @if (!string.IsNullOrWhiteSpace(_catalogoOfflineStatus))
                 {
                     <p class="small text-muted mt-2 mb-0" role="status">@_catalogoOfflineStatus</p>
+                }
+                @if (!string.IsNullOrWhiteSpace(_autorizacaoOfflineStatus))
+                {
+                    <p class="small text-muted mt-1 mb-0" role="status">@_autorizacaoOfflineStatus</p>
+                }
+                @if (!string.IsNullOrWhiteSpace(_sincronizacaoOfflineStatus))
+                {
+                    <p class="small text-muted mt-1 mb-0" role="status">@_sincronizacaoOfflineStatus</p>
                 }
             </div>
         </section>
@@ -412,8 +424,11 @@ else
     private bool _finalizando;
     private bool _pagamentoAlterado;
     private bool _preparandoCatalogo;
+    private bool _sincronizandoOffline;
     private bool _catalogoStatusCarregado;
     private string? _catalogoOfflineStatus;
+    private string? _autorizacaoOfflineStatus;
+    private string? _sincronizacaoOfflineStatus;
     private PdvApiClient.FinalizacaoDto? _comprovante;
     private readonly List<PagamentoEditavel> _pagamentos = [new() { Forma = 1, Valor = 0m }];
     private string? _erro;
@@ -479,6 +494,7 @@ else
         if (_caixaId is not Guid caixaId)
         {
             _catalogoOfflineStatus = null;
+            _autorizacaoOfflineStatus = null;
             return;
         }
 
@@ -493,6 +509,7 @@ else
         if (operacao is null)
         {
             _catalogoOfflineStatus = null;
+            _autorizacaoOfflineStatus = null;
             return;
         }
 
@@ -507,6 +524,19 @@ else
                 : metadados.ExpiraEmUtc <= DateTime.UtcNow
                     ? $"O catálogo salvo expirou em {metadados.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}. Prepare um novo antes de desconectar."
                     : $"Catálogo salvo com {metadados.QuantidadeProdutos} produto(s), válido até {metadados.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}.";
+
+            var autorizacao = await modulo.InvokeAsync<PdvApiClient.AutorizacaoOfflineDto?>(
+                "obterAutorizacaoOffline", EscopoCatalogo(operacao));
+            _autorizacaoOfflineStatus = autorizacao is null
+                ? "Nenhuma concessão offline foi salva para este caixa."
+                : autorizacao.OperacaoId != operacao.OperacaoId ||
+                    autorizacao.CaixaId != operacao.CaixaId ||
+                    autorizacao.FilialId != operacao.FilialId ||
+                    metadados is null || autorizacao.SnapshotId != metadados.SnapshotId
+                    ? "A concessão salva pertence a outra operação. Prepare novamente enquanto estiver online."
+                    : autorizacao.ExpiraEmUtc <= DateTime.UtcNow
+                        ? $"A concessão offline expirou em {autorizacao.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}. Prepare novamente enquanto estiver online."
+                        : $"Concessão protegida válida até {autorizacao.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}: até {autorizacao.LimiteVendas} vendas e {FormatarMoeda(autorizacao.LimiteValorTotal)}.";
         }
         catch (JSException ex)
         {
@@ -533,20 +563,23 @@ else
 
         _erro = null;
         _preparandoCatalogo = true;
+        _autorizacaoOfflineStatus = null;
         var escopo = EscopoCatalogo(operacao);
-        var snapshotId = Guid.NewGuid().ToString("N");
+        var snapshotId = Guid.NewGuid();
         IJSObjectReference? modulo = null;
         try
         {
             modulo = await JS.InvokeAsync<IJSObjectReference>("import", "./js/offlineCatalogStore.js");
-            await modulo.InvokeVoidAsync("iniciarSnapshot", escopo, snapshotId);
+            var autorizacao = await ApiPdv.EmitirAutorizacaoOfflineAsync(caixaId, snapshotId);
+            var snapshotIdTexto = snapshotId.ToString("D");
+            await modulo.InvokeVoidAsync("iniciarSnapshot", escopo, snapshotIdTexto);
 
             var pagina = 1;
             var total = 0;
             while (true)
             {
-                var resposta = await ApiPdv.ObterCatalogoOfflinePaginaAsync(caixaId, pagina);
-                await modulo.InvokeVoidAsync("salvarPagina", escopo, snapshotId, resposta.Produtos);
+                var resposta = await ApiPdv.ObterCatalogoOfflinePaginaAsync(caixaId, snapshotId, pagina);
+                await modulo.InvokeVoidAsync("salvarPagina", escopo, snapshotIdTexto, resposta.Produtos);
                 total += resposta.Produtos.Count;
                 _catalogoOfflineStatus = $"Salvando catálogo: {total} produto(s)...";
                 StateHasChanged();
@@ -559,8 +592,9 @@ else
 
             var salvoEmUtc = DateTime.UtcNow;
             var expiraEmUtc = salvoEmUtc.AddHours(8);
-            await modulo.InvokeVoidAsync("concluirSnapshot", escopo, snapshotId, new
+            await modulo.InvokeVoidAsync("concluirSnapshot", escopo, snapshotIdTexto, new
             {
+                snapshotId = snapshotIdTexto,
                 filialId = operacao.FilialId,
                 caixaId,
                 salvoEmUtc,
@@ -568,10 +602,17 @@ else
                 quantidadeProdutos = total
             });
             _catalogoOfflineStatus = $"Catálogo salvo com {total} produto(s), válido até {expiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}.";
+
+            await modulo.InvokeVoidAsync("salvarAutorizacaoOffline", escopo, autorizacao);
+            _autorizacaoOfflineStatus =
+                $"Concessão protegida válida até {autorizacao.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}: " +
+                $"até {autorizacao.LimiteVendas} vendas e {FormatarMoeda(autorizacao.LimiteValorTotal)}. " +
+                "Vendas pendentes podem ser enviadas ao servidor após reconectar.";
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException or JSException or OperationCanceledException)
         {
             _erro = $"Não foi possível preparar o catálogo offline: {ex.Message}";
+            _autorizacaoOfflineStatus = "A concessão não foi atualizada; verifique sua validade antes de desconectar.";
         }
         finally
         {
@@ -581,10 +622,74 @@ else
         }
     }
 
+    private async Task SincronizarVendasOfflineAsync()
+    {
+        if (_caixaId is not Guid caixaId)
+            return;
+
+        _sincronizandoOffline = true;
+        _sincronizacaoOfflineStatus = null;
+        _erro = null;
+        IJSObjectReference? modulo = null;
+        try
+        {
+            var operacao = _operacoes.FirstOrDefault(x => x.CaixaId == caixaId)
+                ?? throw new InvalidOperationException("Não foi possível identificar a operação aberta deste caixa.");
+            var escopo = EscopoCatalogo(operacao);
+            modulo = await JS.InvokeAsync<IJSObjectReference>("import", "./js/offlineCatalogStore.js");
+            var pendentes = await modulo.InvokeAsync<OfflineSaleQueueEntry[]>(
+                "listarVendasPendentes", escopo);
+            var sincronizadas = 0;
+            var divergenciasPreco = 0;
+            var estoquesNegativos = 0;
+            string? falha = null;
+
+            foreach (var venda in pendentes)
+            {
+                try
+                {
+                    var resultado = await ApiPdv.SincronizarVendaOfflineAsync(caixaId, venda);
+                    if (resultado.VendaId != venda.Id)
+                        throw new InvalidOperationException("A API confirmou um identificador de venda diferente.");
+
+                    await modulo.InvokeVoidAsync("confirmarVendaSincronizada",
+                        venda.Id, resultado.VendaId, resultado.SincronizadaEmUtc);
+                    sincronizadas++;
+                    divergenciasPreco += resultado.DivergenciasPreco.Count;
+                    estoquesNegativos += resultado.EstoquesNegativos.Count;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or
+                    UnauthorizedAccessException or JSException or OperationCanceledException)
+                {
+                    falha = ex.Message;
+                    break;
+                }
+            }
+
+            _sincronizacaoOfflineStatus = falha is null
+                ? sincronizadas == 0
+                    ? "Não há vendas pendentes neste caixa."
+                    : $"{sincronizadas} venda(s) sincronizada(s). Divergências de preço: {divergenciasPreco}; itens com saldo negativo: {estoquesNegativos}."
+                : $"{sincronizadas} venda(s) sincronizada(s); a fila restante foi mantida. Falha: {falha}";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or
+            UnauthorizedAccessException or JSException or OperationCanceledException)
+        {
+            _erro = $"Não foi possível sincronizar as vendas offline: {ex.Message}";
+        }
+        finally
+        {
+            if (modulo is not null)
+                await modulo.DisposeAsync();
+            _sincronizandoOffline = false;
+        }
+    }
+
     private static string EscopoCatalogo(PdvApiClient.OperacaoDto operacao)
         => $"filial:{operacao.FilialId}:caixa:{operacao.CaixaId}";
 
-    private sealed record CatalogoOfflineMetadados(DateTime ExpiraEmUtc, int QuantidadeProdutos);
+    private sealed record CatalogoOfflineMetadados(
+        Guid SnapshotId, DateTime ExpiraEmUtc, int QuantidadeProdutos);
 
     private async Task ProtegerNavegacaoInternaAsync(LocationChangingContext contexto)
     {
