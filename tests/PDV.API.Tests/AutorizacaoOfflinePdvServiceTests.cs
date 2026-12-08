@@ -76,6 +76,61 @@ public class AutorizacaoOfflinePdvServiceTests
         Assert.True(concessao.ExigeRecebidoDebito);
     }
 
+    [Fact]
+    public void ExcecaoGerencialOfflineProtegidaVinculaOperacaoOperadorEValor()
+    {
+        var servico = CriarServico();
+        var baseAutorizacao = Emitir(servico);
+        var gerenteId = Guid.NewGuid();
+        var excecao = servico.EmitirExcecaoGerencial(
+            Guid.NewGuid(), baseAutorizacao.Id, baseAutorizacao.EmpresaId,
+            baseAutorizacao.FilialId, baseAutorizacao.CaixaId, baseAutorizacao.OperacaoId,
+            baseAutorizacao.OperadorId, gerenteId, baseAutorizacao.SnapshotId,
+            baseAutorizacao.ExpiraEmUtc);
+
+        Assert.True(servico.TentarValidarExcecaoGerencial(
+            excecao.ConcessaoProtegida, excecao.Id, baseAutorizacao.Id,
+            baseAutorizacao.EmpresaId, baseAutorizacao.FilialId, baseAutorizacao.CaixaId,
+            baseAutorizacao.OperacaoId, baseAutorizacao.OperadorId, baseAutorizacao.SnapshotId,
+            excecao.EmitidaEmUtc, 500m, out var validada));
+        Assert.Equal(gerenteId, validada!.AutorizadorId);
+        Assert.False(servico.TentarValidarExcecaoGerencial(
+            excecao.ConcessaoProtegida, excecao.Id, baseAutorizacao.Id,
+            baseAutorizacao.EmpresaId, baseAutorizacao.FilialId, baseAutorizacao.CaixaId,
+            baseAutorizacao.OperacaoId, baseAutorizacao.OperadorId, baseAutorizacao.SnapshotId,
+            excecao.EmitidaEmUtc, 500.01m, out _));
+        Assert.False(servico.TentarValidarExcecaoGerencial(
+            excecao.ConcessaoProtegida, excecao.Id, baseAutorizacao.Id,
+            baseAutorizacao.EmpresaId, baseAutorizacao.FilialId, Guid.NewGuid(),
+            baseAutorizacao.OperacaoId, baseAutorizacao.OperadorId, baseAutorizacao.SnapshotId,
+            excecao.EmitidaEmUtc, 10m, out _));
+    }
+
+    [Fact]
+    public void ExcecaoGerencialValidaVendaOcorridaNaJanelaMesmoAposExpiracao()
+    {
+        var relogio = new RelogioFalso(DateTimeOffset.Parse("2026-12-08T12:00:00Z"));
+        var servico = CriarServico(relogio);
+        var baseAutorizacao = Emitir(servico);
+        var excecao = servico.EmitirExcecaoGerencial(
+            Guid.NewGuid(), baseAutorizacao.Id, baseAutorizacao.EmpresaId,
+            baseAutorizacao.FilialId, baseAutorizacao.CaixaId, baseAutorizacao.OperacaoId,
+            baseAutorizacao.OperadorId, Guid.NewGuid(), baseAutorizacao.SnapshotId,
+            baseAutorizacao.ExpiraEmUtc);
+        relogio.Avançar(TimeSpan.FromHours(8));
+
+        Assert.True(servico.TentarValidarExcecaoGerencial(
+            excecao.ConcessaoProtegida, excecao.Id, baseAutorizacao.Id,
+            baseAutorizacao.EmpresaId, baseAutorizacao.FilialId, baseAutorizacao.CaixaId,
+            baseAutorizacao.OperacaoId, baseAutorizacao.OperadorId, baseAutorizacao.SnapshotId,
+            excecao.EmitidaEmUtc.AddHours(1), 10m, out _));
+        Assert.False(servico.TentarValidarExcecaoGerencial(
+            excecao.ConcessaoProtegida, excecao.Id, baseAutorizacao.Id,
+            baseAutorizacao.EmpresaId, baseAutorizacao.FilialId, baseAutorizacao.CaixaId,
+            baseAutorizacao.OperacaoId, baseAutorizacao.OperadorId, baseAutorizacao.SnapshotId,
+            excecao.ExpiraEmUtc, 10m, out _));
+    }
+
     private static AutorizacaoOfflinePdvDto Emitir(AutorizacaoOfflinePdvService servico)
         => servico.Emitir(
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),

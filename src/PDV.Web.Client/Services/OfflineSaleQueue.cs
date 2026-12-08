@@ -50,7 +50,9 @@ public sealed record OfflineSaleQueueEntry(
     IReadOnlyList<OfflineSaleQueuePayment> Pagamentos,
     decimal Total,
     Guid? AutorizacaoOfflineId = null,
-    string? ConcessaoProtegida = null);
+    string? ConcessaoProtegida = null,
+    Guid? AutorizacaoGerencialOfflineId = null,
+    string? ConcessaoGerencialOfflineProtegida = null);
 
 public sealed record OfflineSaleQueueItem(
     Guid ProdutoId,
@@ -82,4 +84,6 @@ public sealed record OfflineSaleSyncedEntry(
     Guid ServerSaleId,
     DateTime SincronizadaEmUtc,
     Guid? AutorizacaoOfflineId = null,
-    string? ConcessaoProtegida = null);
+    string? ConcessaoProtegida = null,
+    Guid? AutorizacaoGerencialOfflineId = null,
+    string? ConcessaoGerencialOfflineProtegida = null);

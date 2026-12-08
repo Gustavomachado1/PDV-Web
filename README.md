@@ -45,7 +45,7 @@ O desenvolvimento seguirá o escopo aprovado para o MVP, mantendo funcionalidade
 | GitHub Copilot | Assistência ao desenvolvimento |
 | ChatGPT | Apoio à arquitetura, requisitos, documentação e revisão |
 
-A frente de caixa offline usa uma PWA no navegador. O catálogo e a concessão vinculada ao snapshot são protegidos por provas emitidas pelo servidor; vendas locais ficam em fila persistente e podem ser sincronizadas pela tela online do mesmo caixa. O servidor preserva o preço assinado, registra divergências e saldo negativo, e rejeita reenvios divergentes. A operação segue experimental: a sincronização exige a operação original ainda aberta, autorização gerencial offline e proteção contra perda do armazenamento local continuam pendentes, e as chaves de Data Protection precisam de armazenamento durável antes de produção.
+A frente de caixa offline usa uma PWA no navegador. O catálogo e a concessão vinculada ao snapshot são protegidos por provas emitidas pelo servidor; vendas locais ficam em fila persistente e podem ser sincronizadas pela tela online do mesmo caixa. O servidor preserva o preço assinado, registra divergências e saldo negativo, e rejeita reenvios divergentes. Antes de desconectar, um gerente com permissão para fechar caixa pode pré-autorizar uma única venda adicional de até R$ 500; a autorização protegida fica vinculada à operação, ao operador e ao snapshot, sem armazenar credenciais. A operação segue experimental: a sincronização exige a operação original ainda aberta, proteção contra perda do armazenamento local continua pendente, e as chaves de Data Protection precisam de armazenamento durável antes de produção.
 
 ## 3. Arquitetura da solução
 

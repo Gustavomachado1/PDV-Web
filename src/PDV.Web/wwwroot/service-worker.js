@@ -1,4 +1,4 @@
-const CACHE_NAME = "pdv-offline-shell-v4";
+const CACHE_NAME = "pdv-offline-shell-v5";
 const OFFLINE_PAGE = "/pdv-offline.html";
 const PRECACHE_URLS = [
     OFFLINE_PAGE,

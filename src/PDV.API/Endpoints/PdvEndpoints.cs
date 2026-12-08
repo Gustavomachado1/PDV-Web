@@ -30,6 +30,15 @@ public static class PdvEndpoints
             return await ExecutarAsync(async () =>
                 Results.Ok(await pdv.EmitirAutorizacaoOfflineAsync(caixaId, request.SnapshotId, ct)));
         });
+        grupo.MapPost("/caixas/{caixaId:guid}/autorizacao-gerencial-offline", async (
+            Guid caixaId, EmitirAutorizacaoGerencialOfflinePdvRequest request,
+            HttpContext http, PdvService pdv, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            http.Response.Headers.Pragma = "no-cache";
+            return await ExecutarAsync(async () =>
+                Results.Ok(await pdv.EmitirAutorizacaoGerencialOfflineAsync(caixaId, request, ct)));
+        });
         grupo.MapPost("/caixas/{caixaId:guid}/vendas-offline/sincronizar", async (
             Guid caixaId, VendaOfflineSincronizacaoPdvRequest request,
             HttpContext http, PdvService pdv, CancellationToken ct) =>

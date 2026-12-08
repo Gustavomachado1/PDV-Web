@@ -28,6 +28,11 @@ public sealed class PdvApiClient(
             HttpMethod.Post, $"api/pdv/caixas/{caixaId}/autorizacao-offline",
             new EmitirAutorizacaoOfflineRequest(snapshotId), ct);
 
+    public Task<AutorizacaoGerencialOfflineDto> EmitirAutorizacaoGerencialOfflineAsync(
+        Guid caixaId, EmitirAutorizacaoGerencialOfflineRequest request, CancellationToken ct = default)
+        => SendAsync<AutorizacaoGerencialOfflineDto>(
+            HttpMethod.Post, $"api/pdv/caixas/{caixaId}/autorizacao-gerencial-offline", request, ct);
+
     public Task<VendaOfflineSincronizadaDto> SincronizarVendaOfflineAsync(
         Guid caixaId, PDV.Web.Client.Services.OfflineSaleQueueEntry venda, CancellationToken ct = default)
         => SendAsync<VendaOfflineSincronizadaDto>(
@@ -202,8 +207,16 @@ public sealed class PdvApiClient(
         Guid OperadorId, Guid SnapshotId, DateTime EmitidaEmUtc, DateTime ExpiraEmUtc,
         int LimiteVendas, decimal LimiteValorTotal, IReadOnlyList<int> FormasPagamento,
         bool PermitePagamentoDividido, bool ExigeRecebidoDinheiro,
-        bool ExigeRecebidoCredito, bool ExigeRecebidoDebito, string ConcessaoProtegida);
+        bool ExigeRecebidoCredito, bool ExigeRecebidoDebito, string ConcessaoProtegida,
+        AutorizacaoGerencialOfflineDto? AutorizacaoGerencialOffline = null);
     public sealed record EmitirAutorizacaoOfflineRequest(Guid SnapshotId);
+    public sealed record AutorizacaoGerencialOfflineDto(
+        Guid Id, Guid AutorizacaoOfflineId, Guid AutorizadorId,
+        DateTime EmitidaEmUtc, DateTime ExpiraEmUtc, int LimiteVendasAdicionais,
+        decimal LimiteValorAdicional, string ConcessaoProtegida);
+    public sealed record EmitirAutorizacaoGerencialOfflineRequest(
+        Guid AutorizacaoOfflineId, Guid SnapshotId, string ConcessaoProtegida,
+        string Login, string? Pin, string? Senha);
     public sealed record VendaOfflineSincronizadaDto(
         Guid VendaId, DateTime SincronizadaEmUtc, decimal Total,
         IReadOnlyList<DivergenciaPrecoOfflineDto> DivergenciasPreco,

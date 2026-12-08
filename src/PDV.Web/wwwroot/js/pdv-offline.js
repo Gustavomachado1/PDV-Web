@@ -26,6 +26,7 @@ let contexto = null;
 let carrinho = new Map();
 let pagamentos = [];
 let finalizando = false;
+let limitesAtuais = { quantidadeUsada: 0, valorUsado: 0, vendas: [] };
 
 function centavos(valor) {
     return Math.round(valor * 100);
@@ -230,11 +231,40 @@ async function atualizarLimites() {
         .filter(venda => venda.operacaoId === autorizacao.operacaoId);
     const quantidadeUsada = usadas.length;
     const valorUsado = usadas.reduce((total, venda) => total + centavos(venda.total), 0);
+    limitesAtuais = { quantidadeUsada, valorUsado, vendas: usadas };
+    const excecao = obterExcecaoGerencialDisponivel();
+    const excecaoUsada = autorizacao.autorizacaoGerencialOffline &&
+        usadas.some(venda =>
+            venda.autorizacaoGerencialOfflineId === autorizacao.autorizacaoGerencialOffline.id);
     limiteElemento.textContent =
         `Limite desta concessão: ${quantidadeUsada}/${autorizacao.limiteVendas} vendas e ` +
-        `${moeda(valorUsado / 100)} de ${moeda(autorizacao.limiteValorTotal)} utilizados.`;
+        `${moeda(valorUsado / 100)} de ${moeda(autorizacao.limiteValorTotal)} utilizados.` +
+        (excecao
+            ? " Exceção gerencial disponível: mais 1 venda de até R$ 500."
+            : excecaoUsada
+                ? " A exceção gerencial desta operação já foi utilizada."
+                : "");
     atualizarBotaoFinalizar();
     return { quantidadeUsada, valorUsado };
+}
+
+function obterExcecaoGerencialDisponivel() {
+    const autorizacao = contexto?.autorizacao;
+    const excecao = autorizacao?.autorizacaoGerencialOffline;
+    if (!excecao ||
+        excecao.autorizacaoOfflineId !== autorizacao.id ||
+        Date.parse(excecao.expiraEmUtc) <= Date.now() ||
+        Date.parse(excecao.emitidaEmUtc) > Date.now() ||
+        limitesAtuais.vendas.some(venda =>
+            venda.autorizacaoGerencialOfflineId === excecao.id))
+        return null;
+    return excecao;
+}
+
+function excedeLimiteNormal(total) {
+    const autorizacao = contexto.autorizacao;
+    return limitesAtuais.quantidadeUsada + 1 > autorizacao.limiteVendas ||
+        limitesAtuais.valorUsado + total > centavos(autorizacao.limiteValorTotal);
 }
 
 function atualizarBotaoFinalizar() {
@@ -246,8 +276,18 @@ function atualizarBotaoFinalizar() {
     const valor = totalCarrinho();
     const pagamentoTotal = pagamentos.reduce((total, pagamento) => total + centavos(pagamento.valor), 0);
     const expirou = Date.parse(autorizacao.expiraEmUtc) <= Date.now();
+    const excede = excedeLimiteNormal(valor);
+    const excecao = obterExcecaoGerencialDisponivel();
+    const excecaoDisponivel = excecao !== null &&
+        valor <= centavos(excecao.limiteValorAdicional) &&
+        limitesAtuais.quantidadeUsada < autorizacao.limiteVendas + 1 &&
+        limitesAtuais.valorUsado + valor <=
+            centavos(autorizacao.limiteValorTotal + excecao.limiteValorAdicional);
     botaoFinalizar.disabled = expirou || valor <= 0 ||
-        valor > centavos(autorizacao.limiteValorTotal) ||
+        limitesAtuais.quantidadeUsada >= autorizacao.limiteVendas + 1 ||
+        limitesAtuais.valorUsado + valor >
+            centavos(autorizacao.limiteValorTotal + 500) ||
+        (excede && !excecaoDisponivel) ||
         pagamentoTotal !== valor ||
         pagamentos.length === 0;
 }
@@ -338,8 +378,13 @@ async function finalizarVenda() {
 
         const { quantidadeUsada, valorUsado } = await atualizarLimites();
         const total = totalCarrinho();
-        if (quantidadeUsada + 1 > autorizacao.limiteVendas ||
-            valorUsado + total > centavos(autorizacao.limiteValorTotal)) {
+        const excedeLimite = quantidadeUsada + 1 > autorizacao.limiteVendas ||
+            valorUsado + total > centavos(autorizacao.limiteValorTotal);
+        const excecaoGerencial = excedeLimite ? obterExcecaoGerencialDisponivel() : null;
+        if (quantidadeUsada >= autorizacao.limiteVendas + 1 ||
+            valorUsado + total > centavos(autorizacao.limiteValorTotal + 500) ||
+            (excedeLimite &&
+                (!excecaoGerencial || total > centavos(excecaoGerencial.limiteValorAdicional)))) {
             definirStatus("A concessão atingiu o limite de quantidade ou valor. Reconecte-se para renovar a autorização.", true);
             return;
         }
@@ -377,7 +422,11 @@ async function finalizarVenda() {
             })),
             total: total / 100,
             autorizacaoOfflineId: autorizacao.id,
-            concessaoProtegida: autorizacao.concessaoProtegida
+            concessaoProtegida: autorizacao.concessaoProtegida,
+            autorizacaoGerencialOfflineId: excedeLimite ? excecaoGerencial.id : null,
+            concessaoGerencialOfflineProtegida: excedeLimite
+                ? excecaoGerencial.concessaoProtegida
+                : null
         };
 
         const inserida = await enfileirarVenda(venda);
@@ -389,11 +438,9 @@ async function finalizarVenda() {
         pagamentos = [];
         renderizarCarrinho();
         renderizarPagamentos();
-        const limites = await atualizarLimites();
-        definirStatus(`Venda ${venda.id.slice(0, 8)} salva neste dispositivo. Ela permanece pendente; ainda não foi enviada ao servidor.`);
-        limiteElemento.textContent =
-            `Limite desta concessão: ${limites.quantidadeUsada}/${autorizacao.limiteVendas} vendas e ` +
-            `${moeda(limites.valorUsado / 100)} de ${moeda(autorizacao.limiteValorTotal)} utilizados.`;
+        await atualizarLimites();
+        definirStatus(`Venda ${venda.id.slice(0, 8)} salva neste dispositivo. Ela permanece pendente; ainda não foi enviada ao servidor.` +
+            (excedeLimite ? " A exceção gerencial autorizada foi utilizada." : ""));
     } catch (error) {
         definirStatus(`Não foi possível registrar a venda localmente: ${error.message}`, true);
     } finally {

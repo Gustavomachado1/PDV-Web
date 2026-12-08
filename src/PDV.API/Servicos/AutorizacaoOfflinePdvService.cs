@@ -8,13 +8,17 @@ namespace PDV.API.Servicos;
 public sealed class AutorizacaoOfflinePdvService
 {
     private static readonly TimeSpan Validade = TimeSpan.FromHours(8);
+    private const int LimiteVendasAdicionais = 1;
+    private const decimal LimiteValorAdicional = 500m;
     private readonly IDataProtector _protetor;
+    private readonly IDataProtector _protetorExcecaoGerencial;
     private readonly TimeProvider _relogio;
 
     public AutorizacaoOfflinePdvService(
         IDataProtectionProvider protecao, TimeProvider relogio)
     {
         _protetor = protecao.CreateProtector("PDV.Pdv.AutorizacaoOffline.v1");
+        _protetorExcecaoGerencial = protecao.CreateProtector("PDV.Pdv.AutorizacaoGerencialOffline.v1");
         _relogio = relogio;
     }
 
@@ -48,6 +52,102 @@ public sealed class AutorizacaoOfflinePdvService
             concessao.LimiteValorTotal, concessao.FormasPagamento,
             concessao.PermitePagamentoDividido, concessao.ExigeRecebidoDinheiro,
             concessao.ExigeRecebidoCredito, concessao.ExigeRecebidoDebito, token);
+    }
+
+    public AutorizacaoGerencialOfflinePdvDto EmitirExcecaoGerencial(
+        Guid id,
+        Guid autorizacaoOfflineId,
+        Guid empresaId,
+        Guid filialId,
+        Guid caixaId,
+        Guid operacaoId,
+        Guid operadorId,
+        Guid autorizadorId,
+        Guid snapshotId,
+        DateTime expiraConcessaoEmUtc)
+    {
+        if (new[]
+            {
+                id, autorizacaoOfflineId, empresaId, filialId, caixaId, operacaoId,
+                operadorId, autorizadorId, snapshotId
+            }.Any(valor => valor == Guid.Empty) ||
+            operadorId == autorizadorId)
+            throw new ArgumentException("A exceção gerencial offline exige identificadores válidos.");
+
+        var emitidaEmUtc = _relogio.GetUtcNow().UtcDateTime;
+        var expiraEmUtc = Min(emitidaEmUtc.Add(Validade), expiraConcessaoEmUtc);
+        if (expiraEmUtc <= emitidaEmUtc)
+            throw new ArgumentException("A concessão offline não tem validade restante.");
+
+        var excecao = new ExcecaoGerencialOfflinePdv(
+            id, autorizacaoOfflineId, empresaId, filialId, caixaId, operacaoId,
+            operadorId, autorizadorId, snapshotId, emitidaEmUtc, expiraEmUtc,
+            LimiteVendasAdicionais, LimiteValorAdicional);
+        var token = _protetorExcecaoGerencial.Protect(JsonSerializer.Serialize(excecao));
+
+        return new AutorizacaoGerencialOfflinePdvDto(
+            id, autorizacaoOfflineId, autorizadorId, emitidaEmUtc, expiraEmUtc,
+            LimiteVendasAdicionais, LimiteValorAdicional, token);
+    }
+
+    public bool TentarValidarExcecaoGerencial(
+        string? token,
+        Guid id,
+        Guid autorizacaoOfflineId,
+        Guid empresaId,
+        Guid filialId,
+        Guid caixaId,
+        Guid operacaoId,
+        Guid operadorId,
+        Guid snapshotId,
+        DateTime ocorridaEmUtc,
+        decimal total,
+        out ExcecaoGerencialOfflinePdv? excecao)
+    {
+        excecao = null;
+        if (string.IsNullOrWhiteSpace(token) || token.Length > 8192)
+            return false;
+
+        try
+        {
+            excecao = JsonSerializer.Deserialize<ExcecaoGerencialOfflinePdv>(
+                _protetorExcecaoGerencial.Unprotect(token));
+        }
+        catch (CryptographicException)
+        {
+            return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        if (excecao is null ||
+            excecao.Id != id ||
+            excecao.AutorizacaoOfflineId != autorizacaoOfflineId ||
+            excecao.EmpresaId != empresaId ||
+            excecao.FilialId != filialId ||
+            excecao.CaixaId != caixaId ||
+            excecao.OperacaoId != operacaoId ||
+            excecao.OperadorId != operadorId ||
+            excecao.SnapshotId != snapshotId ||
+            excecao.AutorizadorId == Guid.Empty ||
+            excecao.AutorizadorId == operadorId ||
+            excecao.LimiteVendasAdicionais != LimiteVendasAdicionais ||
+            excecao.LimiteValorAdicional != LimiteValorAdicional ||
+            excecao.EmitidaEmUtc >= excecao.ExpiraEmUtc ||
+            excecao.ExpiraEmUtc - excecao.EmitidaEmUtc > Validade ||
+            ocorridaEmUtc.Kind != DateTimeKind.Utc ||
+            ocorridaEmUtc < excecao.EmitidaEmUtc ||
+            ocorridaEmUtc >= excecao.ExpiraEmUtc ||
+            total <= 0 ||
+            total > excecao.LimiteValorAdicional)
+        {
+            excecao = null;
+            return false;
+        }
+
+        return true;
     }
 
     public bool TentarValidar(
@@ -141,6 +241,9 @@ public sealed class AutorizacaoOfflinePdvService
             concessao.CaixaId == caixaId &&
             concessao.OperacaoId == operacaoId &&
             concessao.OperadorId == operadorId;
+
+    private static DateTime Min(DateTime primeiro, DateTime segundo)
+        => primeiro <= segundo ? primeiro : segundo;
 }
 
 public sealed record AutorizacaoOfflinePdvDto(
@@ -162,6 +265,16 @@ public sealed record AutorizacaoOfflinePdvDto(
     bool ExigeRecebidoDebito,
     string ConcessaoProtegida);
 
+public sealed record AutorizacaoGerencialOfflinePdvDto(
+    Guid Id,
+    Guid AutorizacaoOfflineId,
+    Guid AutorizadorId,
+    DateTime EmitidaEmUtc,
+    DateTime ExpiraEmUtc,
+    int LimiteVendasAdicionais,
+    decimal LimiteValorAdicional,
+    string ConcessaoProtegida);
+
 public sealed record ConcessaoOfflinePdv(
     Guid Id,
     Guid EmpresaId,
@@ -179,3 +292,18 @@ public sealed record ConcessaoOfflinePdv(
     bool ExigeRecebidoDinheiro,
     bool ExigeRecebidoCredito,
     bool ExigeRecebidoDebito);
+
+public sealed record ExcecaoGerencialOfflinePdv(
+    Guid Id,
+    Guid AutorizacaoOfflineId,
+    Guid EmpresaId,
+    Guid FilialId,
+    Guid CaixaId,
+    Guid OperacaoId,
+    Guid OperadorId,
+    Guid AutorizadorId,
+    Guid SnapshotId,
+    DateTime EmitidaEmUtc,
+    DateTime ExpiraEmUtc,
+    int LimiteVendasAdicionais,
+    decimal LimiteValorAdicional);

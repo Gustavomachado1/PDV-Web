@@ -63,6 +63,35 @@ else
                 <button class="btn btn-outline-success ms-2" @onclick="SincronizarVendasOfflineAsync" disabled="@_sincronizandoOffline">
                     @(_sincronizandoOffline ? "Sincronizando..." : "Sincronizar vendas pendentes")
                 </button>
+                <div class="border-top mt-3 pt-3">
+                    <h3 class="h6">Exceção gerencial offline</h3>
+                    <p class="small text-muted">Opcional: um gerente com permissão para fechar caixa pode autorizar, enquanto online, uma venda extra de até R$ 500. A autorização fica vinculada a esta operação e expira junto com a concessão, em no máximo 8 horas. As credenciais não são armazenadas.</p>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-sm-4">
+                            <label class="form-label" for="gerente-offline-login">Login do gerente</label>
+                            <input id="gerente-offline-login" class="form-control" autocomplete="off"
+                                @bind="_gerenteLoginOffline" disabled="@_emitindoAutorizacaoGerencialOffline" />
+                        </div>
+                        <div class="col-sm-3">
+                            <label class="form-label" for="gerente-offline-pin">PIN</label>
+                            <input id="gerente-offline-pin" class="form-control" type="password" inputmode="numeric"
+                                autocomplete="off" @bind="_gerentePinOffline"
+                                disabled="@_emitindoAutorizacaoGerencialOffline" />
+                        </div>
+                        <div class="col-sm-3">
+                            <label class="form-label" for="gerente-offline-senha">Ou senha</label>
+                            <input id="gerente-offline-senha" class="form-control" type="password"
+                                autocomplete="new-password" @bind="_gerenteSenhaOffline"
+                                disabled="@_emitindoAutorizacaoGerencialOffline" />
+                        </div>
+                        <div class="col-sm-2">
+                            <button class="btn btn-outline-warning w-100" @onclick="EmitirAutorizacaoGerencialOfflineAsync"
+                                disabled="@_emitindoAutorizacaoGerencialOffline">
+                                @(_emitindoAutorizacaoGerencialOffline ? "Validando..." : "Autorizar")
+                            </button>
+                        </div>
+                    </div>
+                </div>
                 @if (!string.IsNullOrWhiteSpace(_catalogoOfflineStatus))
                 {
                     <p class="small text-muted mt-2 mb-0" role="status">@_catalogoOfflineStatus</p>
@@ -424,11 +453,15 @@ else
     private bool _finalizando;
     private bool _pagamentoAlterado;
     private bool _preparandoCatalogo;
+    private bool _emitindoAutorizacaoGerencialOffline;
     private bool _sincronizandoOffline;
     private bool _catalogoStatusCarregado;
     private string? _catalogoOfflineStatus;
     private string? _autorizacaoOfflineStatus;
     private string? _sincronizacaoOfflineStatus;
+    private string _gerenteLoginOffline = "";
+    private string _gerentePinOffline = "";
+    private string _gerenteSenhaOffline = "";
     private PdvApiClient.FinalizacaoDto? _comprovante;
     private readonly List<PagamentoEditavel> _pagamentos = [new() { Forma = 1, Valor = 0m }];
     private string? _erro;
@@ -536,7 +569,7 @@ else
                     ? "A concessão salva pertence a outra operação. Prepare novamente enquanto estiver online."
                     : autorizacao.ExpiraEmUtc <= DateTime.UtcNow
                         ? $"A concessão offline expirou em {autorizacao.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}. Prepare novamente enquanto estiver online."
-                        : $"Concessão protegida válida até {autorizacao.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}: até {autorizacao.LimiteVendas} vendas e {FormatarMoeda(autorizacao.LimiteValorTotal)}.";
+                        : DescreverAutorizacaoOffline(autorizacao);
         }
         catch (JSException ex)
         {
@@ -622,6 +655,58 @@ else
         }
     }
 
+    private async Task EmitirAutorizacaoGerencialOfflineAsync()
+    {
+        if (_caixaId is not Guid caixaId)
+            return;
+
+        var operacao = _operacoes.FirstOrDefault(x => x.CaixaId == caixaId);
+        if (operacao is null)
+        {
+            _erro = "Não foi possível identificar a operação aberta deste caixa.";
+            return;
+        }
+
+        _erro = null;
+        _emitindoAutorizacaoGerencialOffline = true;
+        IJSObjectReference? modulo = null;
+        try
+        {
+            var escopo = EscopoCatalogo(operacao);
+            modulo = await JS.InvokeAsync<IJSObjectReference>("import", "./js/offlineCatalogStore.js");
+            var autorizacao = await modulo.InvokeAsync<PdvApiClient.AutorizacaoOfflineDto?>(
+                "obterAutorizacaoOffline", escopo);
+            if (autorizacao is null ||
+                autorizacao.OperacaoId != operacao.OperacaoId ||
+                autorizacao.SnapshotId == Guid.Empty ||
+                autorizacao.ExpiraEmUtc <= DateTime.UtcNow)
+                throw new InvalidOperationException("Prepare primeiro um catálogo e uma concessão offline válidos para este caixa.");
+
+            var excecao = await ApiPdv.EmitirAutorizacaoGerencialOfflineAsync(caixaId,
+                new PdvApiClient.EmitirAutorizacaoGerencialOfflineRequest(
+                    autorizacao.Id, autorizacao.SnapshotId, autorizacao.ConcessaoProtegida,
+                    _gerenteLoginOffline, _gerentePinOffline, _gerenteSenhaOffline));
+            await modulo.InvokeVoidAsync("salvarAutorizacaoGerencialOffline", escopo, excecao);
+            _autorizacaoOfflineStatus =
+                $"Exceção autorizada por gerente até {excecao.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}: " +
+                "uma venda extra de até R$ 500. As credenciais foram descartadas.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or
+            UnauthorizedAccessException or JSException or OperationCanceledException)
+        {
+            _erro = $"Não foi possível emitir a exceção gerencial offline: {ex.Message}";
+        }
+        finally
+        {
+            _gerenteLoginOffline = "";
+            _gerentePinOffline = "";
+            _gerenteSenhaOffline = "";
+            if (modulo is not null)
+                await modulo.DisposeAsync();
+            _emitindoAutorizacaoGerencialOffline = false;
+        }
+    }
+
     private async Task SincronizarVendasOfflineAsync()
     {
         if (_caixaId is not Guid caixaId)
@@ -687,6 +772,19 @@ else
 
     private static string EscopoCatalogo(PdvApiClient.OperacaoDto operacao)
         => $"filial:{operacao.FilialId}:caixa:{operacao.CaixaId}";
+
+    private static string DescreverAutorizacaoOffline(PdvApiClient.AutorizacaoOfflineDto autorizacao)
+    {
+        var descricao =
+            $"Concessão protegida válida até {autorizacao.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}: " +
+            $"até {autorizacao.LimiteVendas} vendas e {FormatarMoeda(autorizacao.LimiteValorTotal)}.";
+        if (autorizacao.AutorizacaoGerencialOffline is not { } excecao)
+            return descricao;
+        if (excecao.ExpiraEmUtc <= DateTime.UtcNow)
+            return $"{descricao} A exceção gerencial salva expirou.";
+        return $"{descricao} Exceção gerencial válida até {excecao.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}: " +
+            "uma venda extra de até R$ 500.";
+    }
 
     private sealed record CatalogoOfflineMetadados(
         Guid SnapshotId, DateTime ExpiraEmUtc, int QuantidadeProdutos);

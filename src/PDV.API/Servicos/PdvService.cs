@@ -290,6 +290,64 @@ public sealed class PdvService(
             regrasPagamento?.ExigeRecebidoDebito == true);
     }
 
+    public async Task<AutorizacaoGerencialOfflinePdvDto> EmitirAutorizacaoGerencialOfflineAsync(
+        Guid caixaId, EmitirAutorizacaoGerencialOfflinePdvRequest? request, CancellationToken ct)
+    {
+        if (request is null || request.AutorizacaoOfflineId == Guid.Empty ||
+            request.SnapshotId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(request.ConcessaoProtegida) ||
+            request.ConcessaoProtegida.Length > 8192 ||
+            string.IsNullOrWhiteSpace(request.Login) ||
+            string.IsNullOrWhiteSpace(request.Pin) == string.IsNullOrWhiteSpace(request.Senha))
+            throw PdvException.Validacao("Informe uma concessão offline válida e o login com PIN ou senha do gerente.");
+
+        var (operadorId, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        if (!autorizacaoOffline.TentarValidar(
+                request.ConcessaoProtegida, operacao.EmpresaId, operacao.FilialId,
+                caixaId, operacao.Id, operadorId, out var concessao) ||
+            concessao is null ||
+            concessao.Id != request.AutorizacaoOfflineId ||
+            concessao.SnapshotId != request.SnapshotId)
+            throw PdvException.Conflito("A concessão offline não corresponde à operação e ao snapshot atuais.");
+
+        var autorizador = !string.IsNullOrWhiteSpace(request.Pin)
+            ? await autenticacao.AutorizarComPinAsync(
+                operacao.EmpresaId, request.Login, request.Pin, ct)
+            : await autenticacao.ReautenticarParaAutorizacaoAsync(
+                operacao.EmpresaId, request.Login, request.Senha!, ct);
+        if (autorizador is null)
+            throw PdvException.NaoAutorizado("As credenciais do gerente são inválidas.");
+        if (autorizador.Id == operadorId)
+            throw PdvException.Proibido("O operador da venda não pode autorizar a própria exceção offline.");
+        if (!await db.UsuariosFiliais.AnyAsync(
+                x => x.UsuarioId == autorizador.Id && x.FilialId == operacao.FilialId, ct))
+            throw PdvException.Proibido("O gerente não está habilitado para a filial desta operação.");
+        if (!await autorizacao.TemPermissaoAsync(autorizador.Id, "caixa.fechar", ct))
+            throw PdvException.Proibido("O usuário informado não tem permissão para autorizar a exceção offline.");
+
+        var id = Guid.NewGuid();
+        var agora = DateTime.UtcNow;
+        db.Autorizacoes.Add(new AutorizacaoOperacao
+        {
+            EmpresaId = operacao.EmpresaId,
+            FilialId = operacao.FilialId,
+            SolicitanteId = operadorId,
+            AutorizadorId = autorizador.Id,
+            Operacao = "pdv.offline.limite.excecao",
+            Referencia = $"{operacao.Id:N}:{concessao.Id:N}:{id:N}",
+            Justificativa = "Uma venda offline adicional limitada a R$ 500.",
+            Resultado = ResultadoAutorizacao.Aprovada,
+            SolicitadaEmUtc = agora,
+            DecididaEmUtc = agora
+        });
+
+        var autorizacaoGerencial = autorizacaoOffline.EmitirExcecaoGerencial(
+            id, concessao.Id, operacao.EmpresaId, operacao.FilialId, caixaId,
+            operacao.Id, operadorId, autorizador.Id, concessao.SnapshotId, concessao.ExpiraEmUtc);
+        await db.SaveChangesAsync(ct);
+        return autorizacaoGerencial;
+    }
+
     public async Task<VendaOfflineSincronizadaPdvDto> SincronizarVendaOfflineAsync(
         Guid caixaId, VendaOfflineSincronizacaoPdvRequest? request, CancellationToken ct)
     {
@@ -304,10 +362,13 @@ public sealed class PdvService(
             request.Itens.Any(x => x is null) ||
             request.Pagamentos is null || request.Pagamentos.Count is < 1 or > 3 ||
             request.Pagamentos.Any(x => x is null) ||
-            request.Total <= 0 || request.Total > 2000m ||
+            request.Total <= 0 || request.Total > 2500m ||
             decimal.Round(request.Total, 2, MidpointRounding.AwayFromZero) != request.Total ||
             string.IsNullOrWhiteSpace(request.ConcessaoProtegida) ||
-            request.ConcessaoProtegida.Length > 8192)
+            request.ConcessaoProtegida.Length > 8192 ||
+            (request.AutorizacaoGerencialOfflineId is null) !=
+                string.IsNullOrWhiteSpace(request.ConcessaoGerencialOfflineProtegida) ||
+            request.ConcessaoGerencialOfflineProtegida?.Length > 8192)
             throw PdvException.Validacao("A venda offline contém dados incompletos ou inválidos.");
 
         await using var transacao = db.Database.IsRelational()
@@ -432,11 +493,39 @@ public sealed class PdvService(
             .Select(LerAuditoriaConsumoConcessao)
             .ToArray();
         if (totaisConsumidos.Any(x => x.OperacaoId != operacao.Id ||
-            x.AutorizacaoOfflineId == Guid.Empty || x.Total <= 0))
+            x.AutorizacaoOfflineId == Guid.Empty || x.Total <= 0 ||
+            (x.AutorizacaoGerencialOfflineId is Guid autorizacaoGerencialId &&
+                autorizacaoGerencialId == Guid.Empty) ||
+            (x.AutorizacaoGerencialOfflineId is null) != (x.AutorizadorId is null) ||
+            (x.AutorizadorId is Guid autorizadorId && autorizadorId == Guid.Empty)))
             throw new InvalidOperationException("Um registro de consumo offline pertence a outra operação.");
-        if (totaisConsumidos.Length >= concessao.LimiteVendas ||
-            totaisConsumidos.Sum(x => x.Total) + request.Total > concessao.LimiteValorTotal)
-            throw PdvException.Conflito("A concessão offline atingiu seu limite de vendas ou valor.");
+        var excecaoJaConsumida = totaisConsumidos.Any(x => x.AutorizacaoGerencialOfflineId is not null);
+        var totalConsumido = totaisConsumidos.Sum(x => x.Total);
+        if (totaisConsumidos.Length >= concessao.LimiteVendas + 1 ||
+            totalConsumido + request.Total > concessao.LimiteValorTotal + 500m)
+            throw PdvException.Conflito("A concessão offline atingiu o limite máximo, incluindo a venda adicional gerencial.");
+        var excedeLimiteNormal =
+            totaisConsumidos.Length >= concessao.LimiteVendas ||
+            totalConsumido + request.Total > concessao.LimiteValorTotal;
+        ExcecaoGerencialOfflinePdv? excecaoGerencial = null;
+        if (excedeLimiteNormal)
+        {
+            if (excecaoJaConsumida ||
+                request.AutorizacaoGerencialOfflineId is not Guid excecaoId ||
+                !autorizacaoOffline.TentarValidarExcecaoGerencial(
+                    request.ConcessaoGerencialOfflineProtegida, excecaoId, autorizacaoId,
+                    operacao.EmpresaId, operacao.FilialId, caixaId, operacao.Id,
+                    request.OperadorId, snapshotId, request.CriadaEmUtc, request.Total,
+                    out excecaoGerencial) ||
+                excecaoGerencial is null)
+                throw PdvException.Conflito(
+                    "O limite offline normal foi atingido; uma autorização gerencial válida para uma venda de até R$ 500 é necessária.");
+        }
+        else if (request.AutorizacaoGerencialOfflineId is not null ||
+                 !string.IsNullOrWhiteSpace(request.ConcessaoGerencialOfflineProtegida))
+        {
+            throw PdvException.Conflito("A autorização gerencial só pode ser consumida por uma venda que exceda os limites normais.");
+        }
 
         var produtosExistentes = await db.Produtos.IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.EmpresaId == operacao.EmpresaId && produtoIds.Contains(x.Id))
@@ -563,7 +652,8 @@ public sealed class PdvService(
             Entidade = "OperacaoCaixa",
             EntidadeId = operacao.Id.ToString("D"),
             ValoresPosteriores = JsonSerializer.Serialize(new AuditoriaConsumoConcessaoOfflinePdv(
-                request.Id, autorizacaoId, operacao.Id, request.Total, payloadHash)),
+                request.Id, autorizacaoId, operacao.Id, request.Total, payloadHash,
+                excecaoGerencial?.Id, excecaoGerencial?.AutorizadorId)),
             OcorridoEmUtc = request.CriadaEmUtc,
             RecebidoEmUtc = sincronizadaEmUtc
         });
@@ -1263,6 +1353,13 @@ public sealed record ProdutoConsultaPdvDto(
 public sealed record CatalogoOfflinePaginaPdvDto(
     IReadOnlyList<ProdutoConsultaPdvDto> Produtos, int Pagina, bool TemMais, DateTime GeradoEmUtc);
 public sealed record EmitirAutorizacaoOfflinePdvRequest(Guid SnapshotId);
+public sealed record EmitirAutorizacaoGerencialOfflinePdvRequest(
+    Guid AutorizacaoOfflineId,
+    Guid SnapshotId,
+    string ConcessaoProtegida,
+    string Login,
+    string? Pin,
+    string? Senha);
 public sealed record AdicionarItemPdvRequest(Guid ProdutoId, decimal Quantidade = 1m);
 public sealed record AtualizarQuantidadePdvRequest(decimal Quantidade);
 public sealed record CarrinhoPdvDto(Guid? VendaId, IReadOnlyList<ItemCarrinhoPdvDto> Itens, decimal Total);
@@ -1304,7 +1401,9 @@ public sealed record VendaOfflineSincronizacaoPdvRequest(
     IReadOnlyList<VendaOfflinePagamentoPdvRequest> Pagamentos,
     decimal Total,
     Guid? AutorizacaoOfflineId,
-    string? ConcessaoProtegida);
+    string? ConcessaoProtegida,
+    Guid? AutorizacaoGerencialOfflineId = null,
+    string? ConcessaoGerencialOfflineProtegida = null);
 public sealed record VendaOfflineItemPdvRequest(
     Guid ProdutoId,
     string Descricao,
@@ -1338,7 +1437,13 @@ internal sealed record AuditoriaVendaOfflinePdv(
     IReadOnlyList<DivergenciaPrecoOfflinePdvDto> DivergenciasPreco,
     IReadOnlyList<EstoqueNegativoOfflinePdvDto> EstoquesNegativos);
 internal sealed record AuditoriaConsumoConcessaoOfflinePdv(
-    Guid VendaId, Guid AutorizacaoOfflineId, Guid OperacaoId, decimal Total, string HashPayload);
+    Guid VendaId,
+    Guid AutorizacaoOfflineId,
+    Guid OperacaoId,
+    decimal Total,
+    string HashPayload,
+    Guid? AutorizacaoGerencialOfflineId = null,
+    Guid? AutorizadorId = null);
 
 public sealed class PdvException(int statusCode, string mensagem, string campo = "pdv") : Exception(mensagem)
 {

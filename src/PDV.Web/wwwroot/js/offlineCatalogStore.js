@@ -40,7 +40,8 @@ function normalizeOfflineAuthorization(scope, authorization) {
         "id", "empresaId", "filialId", "caixaId", "operacaoId", "operadorId", "snapshotId",
         "emitidaEmUtc", "expiraEmUtc", "limiteVendas", "limiteValorTotal",
         "formasPagamento", "permitePagamentoDividido", "exigeRecebidoDinheiro",
-        "exigeRecebidoCredito", "exigeRecebidoDebito", "concessaoProtegida"
+        "exigeRecebidoCredito", "exigeRecebidoDebito", "concessaoProtegida",
+        "autorizacaoGerencialOffline"
     ]);
     if (typeof scope !== "string" || !scope ||
         !authorization || typeof authorization !== "object" || Array.isArray(authorization) ||
@@ -72,8 +73,38 @@ function normalizeOfflineAuthorization(scope, authorization) {
         exigeRecebidoDinheiro: authorization.exigeRecebidoDinheiro ?? false,
         exigeRecebidoCredito: authorization.exigeRecebidoCredito ?? false,
         exigeRecebidoDebito: authorization.exigeRecebidoDebito ?? false,
+        autorizacaoGerencialOffline: normalizeManagerAuthorization(
+            authorization.autorizacaoGerencialOffline, authorization),
         scope
     };
+}
+
+function normalizeManagerAuthorization(grant, authorization) {
+    if (grant == null)
+        return null;
+    const allowedFields = new Set([
+        "id", "autorizacaoOfflineId", "autorizadorId", "emitidaEmUtc", "expiraEmUtc",
+        "limiteVendasAdicionais", "limiteValorAdicional", "concessaoProtegida"
+    ]);
+    if (typeof grant !== "object" || Array.isArray(grant) ||
+        Object.keys(grant).some(field => !allowedFields.has(field)))
+        throw new TypeError("A autorização gerencial offline é inválida.");
+    const emitidaEm = Date.parse(grant.emitidaEmUtc);
+    const expiraEm = Date.parse(grant.expiraEmUtc);
+    if (!guidString(grant.id) || !guidString(grant.autorizacaoOfflineId) ||
+        grant.autorizacaoOfflineId !== authorization.id ||
+        !guidString(grant.autorizadorId) ||
+        !Number.isFinite(emitidaEm) || !Number.isFinite(expiraEm) ||
+        emitidaEm < Date.parse(authorization.emitidaEmUtc) ||
+        expiraEm <= emitidaEm ||
+        expiraEm > Date.parse(authorization.expiraEmUtc) ||
+        expiraEm - emitidaEm > 8 * 60 * 60 * 1000 ||
+        grant.limiteVendasAdicionais !== 1 ||
+        grant.limiteValorAdicional !== 500 ||
+        typeof grant.concessaoProtegida !== "string" ||
+        !grant.concessaoProtegida || grant.concessaoProtegida.length > 8192)
+        throw new TypeError("A autorização gerencial offline é inválida.");
+    return grant;
 }
 
 export async function salvarAutorizacaoOffline(scope, authorization) {
@@ -83,6 +114,46 @@ export async function salvarAutorizacaoOffline(scope, authorization) {
         const transaction = database.transaction(OFFLINE_AUTHORIZATIONS_STORE, "readwrite");
         transaction.objectStore(OFFLINE_AUTHORIZATIONS_STORE).put(normalized);
         await transactionComplete(transaction);
+    } finally {
+        database.close();
+    }
+}
+
+export async function salvarAutorizacaoGerencialOffline(scope, grant) {
+    if (typeof scope !== "string" || !scope)
+        throw new TypeError("O escopo da concessão offline é inválido.");
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction(OFFLINE_AUTHORIZATIONS_STORE, "readwrite");
+        const complete = transactionComplete(transaction);
+        const store = transaction.objectStore(OFFLINE_AUTHORIZATIONS_STORE);
+        const existing = store.get(scope);
+        let failure;
+        existing.onsuccess = () => {
+            if (!existing.result) {
+                failure = new Error("Prepare primeiro uma concessão offline para este caixa.");
+                transaction.abort();
+                return;
+            }
+            const { scope: storedScope, ...payload } = existing.result;
+            try {
+                const normalized = normalizeOfflineAuthorization(storedScope, {
+                    ...payload,
+                    autorizacaoGerencialOffline: grant
+                });
+                store.put(normalized);
+            } catch (error) {
+                failure = error;
+                transaction.abort();
+            }
+        };
+        try {
+            await complete;
+        } catch (error) {
+            if (failure)
+                throw failure;
+            throw error;
+        }
     } finally {
         database.close();
     }
@@ -145,7 +216,8 @@ function normalizePendingSale(sale) {
 
     const allowedFields = new Set([
         "id", "scope", "snapshotId", "empresaId", "filialId", "caixaId", "operacaoId", "operadorId",
-        "criadaEmUtc", "itens", "pagamentos", "total", "autorizacaoOfflineId", "concessaoProtegida"
+        "criadaEmUtc", "itens", "pagamentos", "total", "autorizacaoOfflineId", "concessaoProtegida",
+        "autorizacaoGerencialOfflineId", "concessaoGerencialOfflineProtegida"
     ]);
     if (Object.keys(sale).some(field => !allowedFields.has(field)))
         throw new TypeError("A venda offline contém campos não permitidos.");
@@ -159,6 +231,14 @@ function normalizePendingSale(sale) {
     if (temAutorizacao !== (typeof sale.concessaoProtegida === "string" && sale.concessaoProtegida.length > 0) ||
         (temAutorizacao && (!guidString(sale.autorizacaoOfflineId) || sale.concessaoProtegida.length > 8192)))
         throw new TypeError("A concessão protegida vinculada à venda offline é inválida.");
+    const temExcecaoGerencial = sale.autorizacaoGerencialOfflineId != null;
+    if (temExcecaoGerencial !==
+        (typeof sale.concessaoGerencialOfflineProtegida === "string" &&
+            sale.concessaoGerencialOfflineProtegida.length > 0) ||
+        (temExcecaoGerencial &&
+            (!guidString(sale.autorizacaoGerencialOfflineId) ||
+                sale.concessaoGerencialOfflineProtegida.length > 8192)))
+        throw new TypeError("A autorização gerencial vinculada à venda offline é inválida.");
     if (!Array.isArray(sale.itens) || sale.itens.length === 0 ||
         !Array.isArray(sale.pagamentos) || sale.pagamentos.length === 0 ||
         !Number.isFinite(sale.total) || sale.total <= 0)
@@ -237,7 +317,9 @@ function normalizePendingSale(sale) {
         pagamentos,
         total: sale.total,
         autorizacaoOfflineId: sale.autorizacaoOfflineId ?? null,
-        concessaoProtegida: sale.concessaoProtegida ?? null
+        concessaoProtegida: sale.concessaoProtegida ?? null,
+        autorizacaoGerencialOfflineId: sale.autorizacaoGerencialOfflineId ?? null,
+        concessaoGerencialOfflineProtegida: sale.concessaoGerencialOfflineProtegida ?? null
     };
 }
 
@@ -256,12 +338,36 @@ function salePayload(sale) {
         pagamentos: sale.pagamentos,
         total: sale.total,
         autorizacaoOfflineId: sale.autorizacaoOfflineId ?? null,
-        concessaoProtegida: sale.concessaoProtegida ?? null
+        concessaoProtegida: sale.concessaoProtegida ?? null,
+        autorizacaoGerencialOfflineId: sale.autorizacaoGerencialOfflineId ?? null,
+        concessaoGerencialOfflineProtegida: sale.concessaoGerencialOfflineProtegida ?? null
     };
 }
 
 function sameSale(left, right) {
     return JSON.stringify(normalizePendingSale(salePayload(left))) === JSON.stringify(right);
+}
+
+function validarLimitesDaFila(venda, existentes) {
+    const usadas = existentes.filter(item => item.operacaoId === venda.operacaoId);
+    if (usadas.some(item => !Number.isFinite(item.total) || item.total <= 0))
+        throw new Error("A fila contém uma venda com total inválido; não foi possível validar os limites.");
+    const quantidadeUsada = usadas.length;
+    const valorUsado = usadas.reduce((total, item) => total + Math.round(item.total * 100), 0);
+    const excedeLimiteNormal =
+        quantidadeUsada + 1 > 20 || valorUsado + Math.round(venda.total * 100) > 200000;
+    if (quantidadeUsada >= 21 ||
+        valorUsado + Math.round(venda.total * 100) > 250000)
+        throw new Error("A operação atingiu o limite offline, incluindo a venda adicional autorizada.");
+
+    if (venda.autorizacaoGerencialOfflineId != null) {
+        if (!excedeLimiteNormal ||
+            Math.round(venda.total * 100) > 50000 ||
+            usadas.some(item => item.autorizacaoGerencialOfflineId != null))
+            throw new Error("A exceção gerencial só autoriza uma venda adicional de até R$ 500 por operação.");
+    } else if (excedeLimiteNormal) {
+        throw new Error("O limite offline normal foi atingido; uma autorização gerencial válida é necessária.");
+    }
 }
 
 export async function enfileirarVenda(sale) {
@@ -292,8 +398,26 @@ export async function enfileirarVenda(sale) {
                     }
                     return;
                 }
-                pendingStore.add(normalized);
-                inserted = true;
+                const pendentes = pendingStore.index("scope").getAll(normalized.scope);
+                const sincronizadas = syncedStore.index("scope").getAll(normalized.scope);
+                let resultadosLidos = 0;
+                let vendasExistentes = [];
+                const incluirVendas = event => {
+                    vendasExistentes = [...vendasExistentes, ...event.target.result];
+                    resultadosLidos++;
+                    if (resultadosLidos !== 2)
+                        return;
+                    try {
+                        validarLimitesDaFila(normalized, vendasExistentes);
+                        pendingStore.add(normalized);
+                        inserted = true;
+                    } catch (error) {
+                        conflict = error;
+                        transaction.abort();
+                    }
+                };
+                pendentes.onsuccess = incluirVendas;
+                sincronizadas.onsuccess = incluirVendas;
             };
         };
         try {
