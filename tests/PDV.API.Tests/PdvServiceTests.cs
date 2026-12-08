@@ -218,6 +218,82 @@ public class PdvServiceTests
         Assert.False(await contexto.Db.PagamentosVenda.AnyAsync());
     }
 
+    [Fact]
+    public async Task ConfiguracaoDaFilialBloqueiaPagamentoDivididoQuandoDesabilitado()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 1m);
+        contexto.Db.ConfiguracoesPagamentoFiliais.Add(new ConfiguracaoPagamentoFilial
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            PermitePagamentoDividido = false
+        });
+        await contexto.Db.SaveChangesAsync();
+
+        var erro = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.FinalizarVendaAsync(
+                contexto.Caixa.Id,
+                new FinalizarVendaPdvRequest(
+                [
+                    new PagamentoPdvRequest(FormaPagamento.Dinheiro, 5m, 5m),
+                    new PagamentoPdvRequest(FormaPagamento.Pix, 5m, null)
+                ]),
+                CancellationToken.None));
+
+        Assert.Equal(409, erro.StatusCode);
+        Assert.False(await contexto.Db.PagamentosVenda.AnyAsync());
+        Assert.Equal(1m, await contexto.Db.SaldosEstoque
+            .Select(x => x.Quantidade)
+            .SingleAsync());
+        Assert.Equal(StatusVenda.EmAndamento, await contexto.Db.Vendas
+            .Select(x => x.Status)
+            .SingleAsync());
+    }
+
+    [Fact]
+    public async Task ConfiguracaoDaFilialExigeValorRecebidoEPermiteFinalizarQuandoInformado()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        var produto = await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 1m);
+        contexto.Db.ConfiguracoesPagamentoFiliais.Add(new ConfiguracaoPagamentoFilial
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            PermitePagamentoDividido = false,
+            ExigeRecebidoPix = true
+        });
+        await contexto.Db.SaveChangesAsync();
+
+        var erro = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.FinalizarVendaAsync(
+                contexto.Caixa.Id,
+                new FinalizarVendaPdvRequest(
+                    [new PagamentoPdvRequest(FormaPagamento.Pix, 10m, null)]),
+                CancellationToken.None));
+
+        Assert.Equal(400, erro.StatusCode);
+        Assert.False(await contexto.Db.PagamentosVenda.AnyAsync());
+        Assert.Equal(1m, await contexto.Db.SaldosEstoque
+            .Where(x => x.ProdutoId == produto.Id)
+            .Select(x => x.Quantidade)
+            .SingleAsync());
+
+        await contexto.Pdv.FinalizarVendaAsync(
+            contexto.Caixa.Id,
+            new FinalizarVendaPdvRequest(
+                [new PagamentoPdvRequest(FormaPagamento.Pix, 10m, 10m)]),
+            CancellationToken.None);
+
+        var pagamento = await contexto.Db.PagamentosVenda.SingleAsync();
+        Assert.Equal(FormaPagamento.Pix, pagamento.Forma);
+        Assert.Equal(10m, pagamento.ValorRecebido);
+        Assert.Equal(0m, await contexto.Db.SaldosEstoque
+            .Where(x => x.ProdutoId == produto.Id)
+            .Select(x => x.Quantidade)
+            .SingleAsync());
+    }
+
     private static async Task<ContextoTeste> CriarContextoAsync(bool comCaixaAberto)
     {
         var empresa = new Empresa { Codigo = "EMPRESA", RazaoSocial = "Empresa de teste", Cnpj = "12345678000199" };
@@ -262,6 +338,33 @@ public class PdvServiceTests
             TimeProvider.System, NullLogger<AutenticacaoService>.Instance);
         var service = new PdvService(db, usuarioAtual, new AutorizacaoPermissaoService(db), autenticacao);
         return new ContextoTeste(db, empresa, filial, caixa, service);
+    }
+
+    private static async Task<Produto> PrepararCarrinhoAsync(
+        ContextoTeste contexto, decimal preco, decimal estoque)
+    {
+        var produto = await CriarProdutoAsync(contexto.Db, StatusProduto.Ativo, "7890012345678");
+        contexto.Db.CondicoesComerciaisProdutos.Add(new CondicaoComercialProduto
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            ProdutoId = produto.Id,
+            PrecoVenda = preco
+        });
+        contexto.Db.SaldosEstoque.Add(new SaldoEstoque
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            ProdutoId = produto.Id,
+            Quantidade = estoque,
+            Disponivel = true
+        });
+        await contexto.Db.SaveChangesAsync();
+        await contexto.Pdv.AdicionarItemAsync(
+            contexto.Caixa.Id,
+            new AdicionarItemPdvRequest(produto.Id, 1m),
+            CancellationToken.None);
+        return produto;
     }
 
     private static async Task<Produto> CriarProdutoAsync(

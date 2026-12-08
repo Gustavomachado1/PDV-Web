@@ -178,7 +178,7 @@ As operações devem respeitar as regras de autorização, o isolamento entre em
 - Novas gravações recebem a empresa do contexto; gravações sem empresa válida ou que tentem alterar dados de outra empresa são rejeitadas.
 - Auditoria automática de alterações com valores anteriores e posteriores em JSON. O fluxo normal do EF Core impede alteração ou exclusão de registros de auditoria.
 
-**Validação mais recente:** `dotnet build` concluiu com sucesso e `dotnet test` aprovou os 61 testes da solução.
+**Validação mais recente:** `dotnet build` concluiu com sucesso e `dotnet test` aprovou os 72 testes da solução.
 
 O provisionamento inicial de empresa, filial, conta Administrador, perfis, permissões e plano é feito pelo comando administrativo de execução única `--bootstrap`. Para recuperar uma assinatura ausente em um banco local já provisionado, há o comando explícito `--provisionar-assinatura-local`, restrito a Development e com confirmação do banco; ele cria a assinatura Essencial ativa sem cobrança somente para desenvolvimento local. A interface já contém operação de caixa e PDV, fechamento, relatórios, clientes e devoluções parciais. A política de devolução aceita prazo de 1 a 365 dias e autorização específica com justificativa para exceções. Enquanto o caixa original estiver aberto, a devolução deve ser registrada nele; depois do fechamento, ela poderá ser realizada em outro caixa aberto da mesma filial somente quando a política da empresa permitir. A página apresenta o histórico da devolução, com operador, caixa, motivo, itens, destinos e pagamentos devolvidos. Créditos e vales-troca continuam no roadmap. `CatalogoMotivosDevolucao` e `PoliticaDevolucaoConfiguravel` precisam ser aplicadas para ativar catálogo e política configurável. Consulte o [guia técnico](documentation/documentation/README.md) para conferir o banco e executar comandos com segurança.
 
@@ -215,7 +215,7 @@ O armazenamento de tickets de autenticação da interface web é mantido em mem�
 | 1 | Fundação, isolamento e autenticação | Parcialmente implementada; autenticação da API e login web integrados |
 | 2 | Produtos, cadastros e estoque | Parcialmente implementada; catálogo, estoque, inventário, condições comerciais por filial e consulta de produtos no PDV disponíveis |
 | 3 | Gestão de caixa e relatórios | Caixa, movimentações, fechamento, histórico e relatórios básicos implementados |
-| 4 | Clientes, devoluções e créditos | Cadastro e histórico de clientes implementados; devoluções e créditos planejados |
+| 4 | Clientes, devoluções e créditos | Cadastro e histórico de clientes e devoluções parciais com política e histórico implementados; créditos e vales-troca planejados |
 | 5 | Operação offline | Planejada |
 | 6 | Recursos complementares, IA, assinaturas e notificações | Planejada |
 
