@@ -245,6 +245,80 @@ public class UsuarioServiceTests
         Assert.Equal(409, erro.StatusCode);
     }
 
+    [Fact]
+    public async Task AdministradorPodeRedefinirSenhaLimparBloqueioEEncerrarSessoes()
+    {
+        await using var contexto = await CriarContextoAsync();
+        var alvo = new Usuario
+        {
+            EmpresaId = contexto.Empresa.Id,
+            Nome = "Operador",
+            Login = "operador",
+            SenhaHash = "hash-antigo",
+            PerfilId = contexto.PerfilOperador.Id,
+            TentativasFalhas = 5,
+            BloqueadoAteUtc = DateTime.UtcNow.AddMinutes(10)
+        };
+        var sessao = new Sessao
+        {
+            EmpresaId = contexto.Empresa.Id,
+            UsuarioId = alvo.Id,
+            TokenHash = "token-hash",
+            ExpiraEmUtc = DateTime.UtcNow.AddHours(1)
+        };
+        contexto.Db.Usuarios.Add(alvo);
+        contexto.Db.Sessoes.Add(sessao);
+        await contexto.Db.SaveChangesAsync();
+
+        await contexto.Servico.RedefinirSenhaAsync(
+            alvo.Id,
+            new RedefinirSenhaRequest("NovaSenhaAdministrativa123!"),
+            CancellationToken.None);
+
+        var atualizado = await contexto.Db.Usuarios.SingleAsync(x => x.Id == alvo.Id);
+        Assert.Equal(0, atualizado.TentativasFalhas);
+        Assert.Null(atualizado.BloqueadoAteUtc);
+        Assert.Equal(PasswordVerificationResult.Success,
+            contexto.PasswordHasher.VerifyHashedPassword(
+                atualizado, atualizado.SenhaHash, "NovaSenhaAdministrativa123!"));
+        Assert.NotNull((await contexto.Db.Sessoes.SingleAsync(x => x.Id == sessao.Id)).EncerradaEmUtc);
+    }
+
+    [Fact]
+    public async Task RedefinicaoRejeitaSenhaForaDaPolitica()
+    {
+        await using var contexto = await CriarContextoAsync();
+        var alvo = await contexto.Db.Usuarios
+            .Where(x => x.Login == "gestor")
+            .SingleAsync();
+
+        var erro = await Assert.ThrowsAsync<UsuarioException>(() =>
+            contexto.Servico.RedefinirSenhaAsync(
+                alvo.Id,
+                new RedefinirSenhaRequest("curta"),
+                CancellationToken.None));
+
+        Assert.Equal(400, erro.StatusCode);
+        Assert.Equal("senha", erro.Campo);
+    }
+
+    [Fact]
+    public async Task UsuarioSemPermissaoNaoPodeRedefinirSenha()
+    {
+        await using var contexto = await CriarContextoAsync(atorAdministrador: false, atorPodeGerenciar: false);
+        var alvo = await contexto.Db.Usuarios
+            .Where(x => x.Login == "gestor")
+            .SingleAsync();
+
+        var erro = await Assert.ThrowsAsync<UsuarioException>(() =>
+            contexto.Servico.RedefinirSenhaAsync(
+                alvo.Id,
+                new RedefinirSenhaRequest("NovaSenhaAdministrativa123!"),
+                CancellationToken.None));
+
+        Assert.Equal(403, erro.StatusCode);
+    }
+
     private static async Task<ContextoTeste> CriarContextoAsync(
         bool atorAdministrador = true, bool atorPodeGerenciar = true, int maxUsuarios = 10)
     {
