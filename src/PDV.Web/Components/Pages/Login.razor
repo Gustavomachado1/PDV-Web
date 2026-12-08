@@ -24,7 +24,7 @@ else if (Erro is "expirada")
     <div class="alert alert-warning" role="alert">Sua sessão não está ativa ou expirou. Entre novamente para continuar.</div>
 }
 
-<form method="post" action="/account/login">
+<form method="post" action="/account/login" @formname="login">
     <AntiforgeryToken />
     <div class="mb-3">
         <label class="form-label" for="codigoEmpresa">Código da empresa</label>
