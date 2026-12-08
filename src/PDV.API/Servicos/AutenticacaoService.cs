@@ -131,6 +131,38 @@ public sealed class AutenticacaoService(
         return true;
     }
 
+    public async Task<Usuario?> AutorizarComPinAsync(
+        Guid empresaId, string login, string pin, CancellationToken cancellationToken)
+    {
+        if (empresaId == Guid.Empty || string.IsNullOrWhiteSpace(login) ||
+            string.IsNullOrWhiteSpace(pin) || login.Trim().Length > 100 ||
+            pin.Length is < 4 or > 8 || !pin.All(char.IsAsciiDigit))
+            return null;
+
+        var loginNormalizado = login.Trim();
+        var usuario = await db.Usuarios.IgnoreQueryFilters()
+            .SingleOrDefaultAsync(x => x.EmpresaId == empresaId && x.Login == loginNormalizado, cancellationToken);
+        if (usuario is null || usuario.Status != StatusUsuario.Ativo ||
+            string.IsNullOrWhiteSpace(usuario.PinHash))
+            return null;
+        if (usuario.BloqueadoAteUtc is DateTime bloqueadoAte &&
+            bloqueadoAte > timeProvider.GetUtcNow().UtcDateTime)
+            return null;
+
+        try
+        {
+            var resultado = passwordHasher.VerifyHashedPassword(usuario, usuario.PinHash, pin);
+            return resultado is PasswordVerificationResult.Success or PasswordVerificationResult.SuccessRehashNeeded
+                ? usuario
+                : null;
+        }
+        catch (FormatException)
+        {
+            logger.LogError("Hash de PIN inválido para o usuário {UsuarioId}.", usuario.Id);
+            return null;
+        }
+    }
+
     public async Task<Usuario?> ReautenticarParaAutorizacaoAsync(
         Guid empresaId, string login, string senha, CancellationToken cancellationToken)
     {

@@ -315,9 +315,9 @@ public sealed class PdvService(
     public async Task<CarrinhoPdvDto> RemoverItemAsync(
         Guid caixaId, Guid itemId, RemoverItemPdvRequest? request, CancellationToken ct)
     {
-        if (request is null || !request.Confirmado || request.Login?.Length > 100 ||
-            request.Senha?.Length > 1024 || request.Justificativa?.Length > 500 ||
-            (string.IsNullOrWhiteSpace(request.Login) != string.IsNullOrEmpty(request.Senha)))
+        if (request is null || !request.Confirmado ||
+            request.Login?.Length > 100 || request.Senha?.Length > 1024 ||
+            request.Pin?.Length > 8 || request.Justificativa?.Length > 500)
             throw PdvException.Validacao("Confirme a remoção e informe credenciais completas do autorizador, se necessário.");
 
         var (operadorId, operacao) = await ObterOperacaoAsync(caixaId, ct);
@@ -332,12 +332,20 @@ public sealed class PdvService(
         Usuario? aprovador = null;
         if (!await autorizacao.TemPermissaoAsync(operadorId, permissao, ct))
         {
-            if (string.IsNullOrWhiteSpace(request.Login) || string.IsNullOrEmpty(request.Senha))
-                throw PdvException.Proibido("Informe as credenciais de outro usuário com permissão para remover itens.");
             var empresaId = usuarioAtual.EmpresaId
                 ?? throw PdvException.NaoAutenticado("A empresa da sessão não está disponível.");
-            aprovador = await autenticacao.ReautenticarParaAutorizacaoAsync(
-                empresaId, request.Login, request.Senha, ct);
+            if (!string.IsNullOrWhiteSpace(request.Login) && !string.IsNullOrWhiteSpace(request.Pin))
+            {
+                aprovador = await autenticacao.AutorizarComPinAsync(
+                    empresaId, request.Login, request.Pin, ct);
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(request.Login) || string.IsNullOrEmpty(request.Senha))
+                    throw PdvException.Proibido("Informe login e PIN ou as credenciais de outro usuário com permissão para remover itens.");
+                aprovador = await autenticacao.ReautenticarParaAutorizacaoAsync(
+                    empresaId, request.Login, request.Senha, ct);
+            }
             if (aprovador is null)
                 throw PdvException.NaoAutorizado("As credenciais do autorizador são inválidas.");
             if (aprovador.Id == operadorId)
@@ -435,6 +443,17 @@ public sealed class PdvService(
             throw PdvException.Validacao("A soma dos pagamentos deve corresponder ao total da venda.", "pagamentos");
         if (request.ClienteId is Guid clienteId && !await db.Clientes.AnyAsync(x => x.Id == clienteId && x.Ativo, ct))
             throw PdvException.Validacao("O cliente selecionado não está disponível nesta empresa.", "clienteId");
+        var valorCredito = request.Pagamentos
+            .Where(x => x.Forma == FormaPagamento.CreditoCliente)
+            .Sum(x => x.Valor);
+        if (valorCredito > 0)
+        {
+            if (request.ClienteId is not Guid clienteCreditoId)
+                throw PdvException.Validacao("Identifique o cliente para utilizar crédito.", "clienteId");
+            var cliente = await db.Clientes.SingleAsync(x => x.Id == clienteCreditoId, ct);
+            if (valorCredito > cliente.SaldoCredito)
+                throw PdvException.Conflito("O crédito disponível é insuficiente para esta venda.");
+        }
         var config = await db.ConfiguracoesPagamentoFiliais.AsNoTracking()
             .SingleOrDefaultAsync(x => x.FilialId == operacao.FilialId, ct);
         if (request.Pagamentos.Count > 1 && config?.PermitePagamentoDividido != true)
@@ -476,6 +495,25 @@ public sealed class PdvService(
                 Situacao = SituacaoMovimentoEstoque.Concluido, Quantidade = grupo.Quantidade,
                 SaldoAnterior = anterior, SaldoResultante = saldo.Quantidade, Justificativa = $"Venda {venda.Id}",
                 SolicitadoEmUtc = DateTime.UtcNow, ConcluidoEmUtc = DateTime.UtcNow });
+        }
+        if (valorCredito > 0)
+        {
+            var cliente = await db.Clientes.SingleAsync(x => x.Id == request.ClienteId!.Value, ct);
+            var saldoAnterior = cliente.SaldoCredito;
+            cliente.SaldoCredito = decimal.Round(cliente.SaldoCredito - valorCredito, 2, MidpointRounding.AwayFromZero);
+            db.MovimentosCreditosClientes.Add(new MovimentoCreditoCliente
+            {
+                EmpresaId = venda.EmpresaId,
+                ClienteId = cliente.Id,
+                VendaId = venda.Id,
+                UsuarioId = usuarioId,
+                Tipo = TipoMovimentoCreditoCliente.UtilizacaoVenda,
+                Valor = valorCredito,
+                SaldoAnterior = saldoAnterior,
+                SaldoResultante = cliente.SaldoCredito,
+                Justificativa = $"Crédito utilizado na venda {venda.Id}",
+                OcorridoEmUtc = DateTime.UtcNow
+            });
         }
         var finalizadaEmUtc = DateTime.UtcNow;
         venda.ClienteId = request.ClienteId;
@@ -546,7 +584,7 @@ public sealed class PdvService(
         Guid caixaId, Guid vendaId, RetomarVendaPdvRequest? request, CancellationToken ct)
     {
         if (request?.Login?.Length > 100 || request?.Senha?.Length > 1024 ||
-            (string.IsNullOrWhiteSpace(request?.Login) != string.IsNullOrEmpty(request?.Senha)))
+            request?.Pin?.Length > 8)
             throw PdvException.Validacao("Informe login e senha completos do autorizador.");
         var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
         if (!await autorizacao.TemPermissaoAsync(usuarioId, "venda.retomar", ct))
@@ -585,12 +623,19 @@ public sealed class PdvService(
         if (gruposInsuficientes.Count > 0 &&
             !await autorizacao.TemPermissaoAsync(usuarioId, "estoque.negativo.permitir", ct))
         {
-            if (string.IsNullOrWhiteSpace(request?.Login) || string.IsNullOrEmpty(request.Senha))
-                throw PdvException.Proibido("A venda excede o estoque. Informe as credenciais de outro usuário autorizado.");
             var empresaId = usuarioAtual.EmpresaId
                 ?? throw PdvException.NaoAutenticado("A empresa da sessão não está disponível.");
-            var aprovador = await autenticacao.ReautenticarParaAutorizacaoAsync(
-                empresaId, request.Login, request.Senha, ct);
+            Usuario? aprovador = null;
+            if (!string.IsNullOrWhiteSpace(request?.Login) && !string.IsNullOrWhiteSpace(request.Pin))
+                aprovador = await autenticacao.AutorizarComPinAsync(
+                    empresaId, request.Login, request.Pin, ct);
+            else
+            {
+                if (string.IsNullOrWhiteSpace(request?.Login) || string.IsNullOrEmpty(request.Senha))
+                    throw PdvException.Proibido("A venda excede o estoque. Informe login e PIN ou as credenciais de outro usuário autorizado.");
+                aprovador = await autenticacao.ReautenticarParaAutorizacaoAsync(
+                    empresaId, request.Login, request.Senha, ct);
+            }
             if (aprovador is null)
                 throw PdvException.NaoAutorizado("As credenciais do autorizador são inválidas.");
             if (aprovador.Id == usuarioId)
@@ -682,12 +727,12 @@ public sealed record ItemCarrinhoPdvDto(Guid ItemId, Guid ProdutoId, string Desc
     string UnidadeMedida, decimal Quantidade, decimal PrecoUnitario, decimal Subtotal, bool Removido,
     bool Pesavel, int PrecisaoQuantidade, bool Cortesia);
 public sealed record RemoverItemPdvRequest(
-    bool Confirmado, string? Login, string? Senha, string? Justificativa);
+    bool Confirmado, string? Login, string? Senha, string? Justificativa, string? Pin = null);
 public sealed record VendaSuspensaPdvDto(
     Guid VendaId, DateTime IniciadaEmUtc, DateTime? SuspensaEmUtc, int QuantidadeItens, decimal Total);
 public sealed record VendaRecentePdvDto(Guid VendaId, StatusVenda Status, DateTime? OperadaEmUtc,
     decimal Total, decimal QuantidadeItens, bool PodeCancelar, string? JustificativaCancelamento);
-public sealed record RetomarVendaPdvRequest(string? Login, string? Senha);
+public sealed record RetomarVendaPdvRequest(string? Login, string? Senha, string? Pin = null);
 public sealed record CancelarVendaPdvRequest(string? Justificativa, bool ConfirmouEstornoFinanceiro = false);
 public sealed record VendaCanceladaPdvDto(Guid VendaId, StatusVenda Status, DateTime CanceladaEmUtc,
     string Justificativa, bool Estornada = false);

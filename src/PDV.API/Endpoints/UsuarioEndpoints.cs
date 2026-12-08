@@ -15,6 +15,8 @@ public static class UsuarioEndpoints
             await Executar(() => s.SalvarAsync(request is null ? null : request with { Id = id }, ct)));
         api.MapPost("/{id:guid}/senha", async (Guid id, RedefinirSenhaRequest? request, UsuarioService s, CancellationToken ct) =>
             await ExecutarSemConteudo(() => s.RedefinirSenhaAsync(id, request, ct)));
+        api.MapPost("/{id:guid}/pin", async (Guid id, RedefinirPinRequest? request, UsuarioService s, CancellationToken ct) =>
+            await ExecutarSemConteudo(() => s.RedefinirPinAsync(id, request, ct)));
         api.MapPost("/perfis", async (PerfilRequest? request, UsuarioService s, CancellationToken ct) =>
             await Executar(() => s.SalvarPerfilAsync(request, ct)));
         api.MapPut("/perfis/{id:guid}", async (Guid id, PerfilRequest? request, UsuarioService s, CancellationToken ct) =>

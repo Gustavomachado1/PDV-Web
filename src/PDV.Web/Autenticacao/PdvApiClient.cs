@@ -32,10 +32,10 @@ public sealed class PdvApiClient(
             new AtualizarQuantidadeRequest(quantidade), ct);
 
     public Task<CarrinhoDto> RemoverItemAsync(Guid caixaId, Guid itemId, string? login,
-        string? senha, string? justificativa, CancellationToken ct = default)
+        string? senha, string? justificativa, string? pin = null, CancellationToken ct = default)
         => SendAsync<CarrinhoDto>(HttpMethod.Post,
             $"api/pdv/caixas/{caixaId}/carrinho/itens/{itemId}/remover",
-            new RemoverItemRequest(true, login, senha, justificativa), ct);
+            new RemoverItemRequest(true, login, senha, justificativa, pin), ct);
 
     public Task SuspenderVendaAsync(Guid caixaId, CancellationToken ct = default)
         => SendAsync<bool>(HttpMethod.Post, $"api/pdv/caixas/{caixaId}/carrinho/suspender", new { }, ct);
@@ -70,6 +70,12 @@ public sealed class PdvApiClient(
             { Content = JsonContent.Create(new RedefinirSenhaRequest(senha)) };
         await EnviarSemConteudoAsync(request, ct);
     }
+    public async Task RedefinirPinUsuarioAsync(Guid usuarioId, string pin, CancellationToken ct = default)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"api/usuarios/{usuarioId}/pin")
+            { Content = JsonContent.Create(new RedefinirPinRequest(pin)) };
+        await EnviarSemConteudoAsync(request, ct);
+    }
     public Task<PerfilUsuarioDto> SalvarPerfilAsync(PerfilRequest perfil, CancellationToken ct = default)
         => SendAsync<PerfilUsuarioDto>(perfil.Id is null ? HttpMethod.Post : HttpMethod.Put,
             perfil.Id is Guid id ? $"api/usuarios/perfis/{id}" : "api/usuarios/perfis", perfil, ct);
@@ -83,9 +89,11 @@ public sealed class PdvApiClient(
     public Task<HistoricoDevolucoesVendaDto> HistoricoDevolucoesAsync(Guid vendaId, CancellationToken ct = default)
         => GetAsync<HistoricoDevolucoesVendaDto>($"api/devolucoes/vendas/{vendaId}/historico", ct);
     public Task<DevolucaoConcluidaDto> RegistrarDevolucaoAsync(Guid id, Guid motivoId, Guid operacaoCaixaId,
-        IReadOnlyList<ItemDevolucaoRequest> itens, bool confirmou, string? justificativaForaDoPrazo, CancellationToken ct = default)
+        IReadOnlyList<ItemDevolucaoRequest> itens, bool confirmou, string? justificativaForaDoPrazo,
+        bool gerarCreditoCliente = false, CancellationToken ct = default)
         => SendAsync<DevolucaoConcluidaDto>(HttpMethod.Post, $"api/devolucoes/vendas/{id}",
-            new RegistrarDevolucaoRequest(motivoId, operacaoCaixaId, itens, confirmou, justificativaForaDoPrazo), ct);
+            new RegistrarDevolucaoRequest(motivoId, operacaoCaixaId, itens, confirmou,
+                justificativaForaDoPrazo, gerarCreditoCliente), ct);
     public Task<MotivosDevolucaoDto> ListarMotivosDevolucaoAsync(CancellationToken ct = default)
         => GetAsync<MotivosDevolucaoDto>("api/devolucoes/motivos", ct);
     public Task<MotivoDevolucaoDto> SalvarMotivoDevolucaoAsync(MotivoDevolucaoRequest request, CancellationToken ct = default)
@@ -95,10 +103,10 @@ public sealed class PdvApiClient(
         => SendAsync<object>(HttpMethod.Put, "api/devolucoes/politica", new AtualizarPoliticaDevolucaoRequest(prazoDias, permiteForaDoPrazo, permiteAposFechamento), ct);
 
     public Task<CarrinhoDto> RetomarVendaAsync(Guid caixaId, Guid vendaId, string? login,
-        string? senha, CancellationToken ct = default)
+        string? senha, string? pin = null, CancellationToken ct = default)
         => SendAsync<CarrinhoDto>(HttpMethod.Post,
             $"api/pdv/caixas/{caixaId}/vendas-suspensas/{vendaId}/retomar",
-            new RetomarVendaRequest(login, senha), ct);
+            new RetomarVendaRequest(login, senha, pin), ct);
 
     private async Task<T> GetAsync<T>(string caminho, CancellationToken ct)
         => await EnviarAsync<T>(new HttpRequestMessage(HttpMethod.Get, caminho), ct);
@@ -162,7 +170,7 @@ public sealed class PdvApiClient(
     public sealed record AdicionarItemRequest(Guid ProdutoId, decimal Quantidade = 1m);
     public sealed record AtualizarQuantidadeRequest(decimal Quantidade);
     public sealed record RemoverItemRequest(
-        bool Confirmado, string? Login, string? Senha, string? Justificativa);
+        bool Confirmado, string? Login, string? Senha, string? Justificativa, string? Pin = null);
     public sealed record CarrinhoDto(Guid? VendaId, IReadOnlyList<ItemCarrinhoDto> Itens, decimal Total);
     public sealed record ItemCarrinhoDto(Guid ItemId, Guid ProdutoId, string Descricao,
         string UnidadeMedida, decimal Quantidade, decimal PrecoUnitario, decimal Subtotal, bool Removido,
@@ -171,18 +179,20 @@ public sealed class PdvApiClient(
         Guid VendaId, DateTime IniciadaEmUtc, DateTime? SuspensaEmUtc, int QuantidadeItens, decimal Total);
     public sealed record VendaRecenteDto(Guid VendaId, int Status, DateTime? OperadaEmUtc,
         decimal Total, decimal QuantidadeItens, bool PodeCancelar, string? JustificativaCancelamento);
-    public sealed record RetomarVendaRequest(string? Login, string? Senha);
+    public sealed record RetomarVendaRequest(string? Login, string? Senha, string? Pin = null);
     public sealed record CancelarVendaRequest(string Justificativa, bool ConfirmouEstornoFinanceiro);
     public sealed record PagamentoRequest(int Forma, decimal Valor, decimal? ValorRecebido);
     public sealed record FinalizarVendaRequest(IReadOnlyList<PagamentoRequest> Pagamentos, Guid? ClienteId = null);
     public sealed record ClienteRequest(Guid? Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo = true);
-    public sealed record ClienteDto(Guid Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo);
+    public sealed record ClienteDto(Guid Id, string Nome, string? Documento, string? Telefone, string? Email,
+        decimal SaldoCredito, bool Ativo);
     public sealed record CompraClienteDto(Guid VendaId, DateTime? FinalizadaEmUtc, int Status, decimal Total);
     public sealed record UsuarioRequest(
         Guid? Id, string Nome, string Login, string? Email, string? Senha,
-        Guid PerfilId, IReadOnlyList<Guid> FiliaisIds, int Status = 1);
+        Guid PerfilId, IReadOnlyList<Guid> FiliaisIds, int Status = 1, string? Pin = null);
     public sealed record PerfilRequest(Guid? Id, string Nome, int Tipo, IReadOnlyList<Guid> PermissoesIds);
     public sealed record RedefinirSenhaRequest(string Senha);
+    public sealed record RedefinirPinRequest(string Pin);
     public sealed record UsuarioDto(
         Guid Id, string Nome, string Login, string? Email, int Status, Guid PerfilId,
         string PerfilNome, int TipoPerfil, IReadOnlyList<FilialUsuarioDto> Filiais);
@@ -200,7 +210,8 @@ public sealed class PdvApiClient(
     public sealed record ItemDevolucaoDto(Guid ItemVendaId, string Descricao, string Unidade, decimal Vendida, decimal JaDevolvida, decimal PrecoUnitario);
     public sealed record ItemDevolucaoRequest(Guid ItemVendaId, decimal Quantidade, int Destino);
     public sealed record RegistrarDevolucaoRequest(Guid MotivoDevolucaoId, Guid OperacaoCaixaId,
-        IReadOnlyList<ItemDevolucaoRequest> Itens, bool ConfirmouEstornoFinanceiro, string? JustificativaForaDoPrazo);
+        IReadOnlyList<ItemDevolucaoRequest> Itens, bool ConfirmouEstornoFinanceiro,
+        string? JustificativaForaDoPrazo, bool GerarCreditoCliente = false);
     public sealed record DevolucaoConcluidaDto(Guid DevolucaoId, decimal Total, DateTime DevolvidaEmUtc);
     public sealed record HistoricoDevolucoesVendaDto(
         Guid VendaId, Guid FilialId, IReadOnlyList<RegistroHistoricoDevolucaoDto> Devolucoes);

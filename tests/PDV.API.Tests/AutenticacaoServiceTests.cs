@@ -86,6 +86,24 @@ public class AutenticacaoServiceTests
     }
 
     [Fact]
+    public async Task AutorizacaoPorPinAceitaPinValidoERejeitaPinInvalido()
+    {
+        await using var contexto = await CriarContextoAsync();
+        contexto.Usuario.PinHash = new PasswordHasher<Usuario>().HashPassword(contexto.Usuario, "4829");
+        contexto.EmpresaContexto.Definir(contexto.Empresa.Id);
+        contexto.EmpresaContexto.DefinirUsuario(contexto.Usuario.Id);
+        await contexto.Db.SaveChangesAsync();
+
+        var valido = await contexto.Autenticacao.AutorizarComPinAsync(
+            contexto.Empresa.Id, "operador", "4829", CancellationToken.None);
+        var invalido = await contexto.Autenticacao.AutorizarComPinAsync(
+            contexto.Empresa.Id, "operador", "1234", CancellationToken.None);
+
+        Assert.Equal(contexto.Usuario.Id, valido?.Id);
+        Assert.Null(invalido);
+    }
+
+    [Fact]
     public async Task LogoutRevogaTokenERegistraEncerramento()
     {
         await using var contexto = await CriarContextoAsync();
@@ -189,7 +207,7 @@ public class AutenticacaoServiceTests
 
         var autenticacao = new AutenticacaoService(
             db, hasher, empresaContexto, relogio, NullLogger<AutenticacaoService>.Instance);
-        return new ContextoTeste(db, empresa, usuario, autenticacao, relogio);
+        return new ContextoTeste(db, empresa, usuario, autenticacao, relogio, empresaContexto);
     }
 
     private sealed class ContextoTeste(
@@ -197,13 +215,15 @@ public class AutenticacaoServiceTests
         Empresa empresa,
         Usuario usuario,
         AutenticacaoService autenticacao,
-        RelogioFalso relogio) : IAsyncDisposable
+        RelogioFalso relogio,
+        EmpresaContextoLogin empresaContexto) : IAsyncDisposable
     {
         public PdvDbContext Db { get; } = db;
         public Empresa Empresa { get; } = empresa;
         public Usuario Usuario { get; } = usuario;
         public AutenticacaoService Autenticacao { get; } = autenticacao;
         public RelogioFalso Relogio { get; } = relogio;
+        public EmpresaContextoLogin EmpresaContexto { get; } = empresaContexto;
         public DateTimeOffset Agora => Relogio.GetUtcNow();
 
         public ValueTask DisposeAsync() => Db.DisposeAsync();

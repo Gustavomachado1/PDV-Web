@@ -153,6 +153,12 @@ public sealed class UsuarioService(
 
         if (senhaInformada)
             usuario.SenhaHash = passwordHasher.HashPassword(usuario, request.Senha!);
+        if (request.Pin is not null)
+        {
+            if (!PinValido(request.Pin))
+                throw UsuarioException.Validacao("O PIN deve conter entre 4 e 8 dígitos.", "pin");
+            usuario.PinHash = passwordHasher.HashPassword(usuario, request.Pin);
+        }
 
         await AtualizarFiliaisAsync(usuario, filiaisIds, ct);
         await db.SaveChangesAsync(ct);
@@ -190,6 +196,18 @@ public sealed class UsuarioService(
         foreach (var sessao in sessoesAtivas)
             sessao.EncerradaEmUtc = agora;
 
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task RedefinirPinAsync(Guid usuarioId, RedefinirPinRequest? request, CancellationToken ct)
+    {
+        await ExigirPermissaoAsync(ct);
+        if (request is null || !PinValido(request.Pin))
+            throw UsuarioException.Validacao("O PIN deve conter entre 4 e 8 dígitos.", "pin");
+
+        var usuario = await db.Usuarios.SingleOrDefaultAsync(x => x.Id == usuarioId, ct)
+            ?? throw UsuarioException.NaoEncontrado("Usuário não encontrado.");
+        usuario.PinHash = passwordHasher.HashPassword(usuario, request.Pin);
         await db.SaveChangesAsync(ct);
     }
 
@@ -343,6 +361,9 @@ public sealed class UsuarioService(
         => !string.IsNullOrWhiteSpace(senha) && senha.Length is >= 12 and <= 1024 &&
            !senha.Any(char.IsControl);
 
+    private static bool PinValido(string pin)
+        => pin.Length is >= 4 and <= 8 && pin.All(char.IsAsciiDigit);
+
     private sealed record UsuarioListaDto(
         Guid Id, string Nome, string Login, string? Email, StatusUsuario Status, Guid PerfilId,
         string PerfilNome, TipoPerfil TipoPerfil);
@@ -356,9 +377,11 @@ public sealed record UsuarioRequest(
     string? Senha,
     Guid PerfilId,
     IReadOnlyList<Guid>? FiliaisIds,
-    int Status = (int)StatusUsuario.Ativo);
+    int Status = (int)StatusUsuario.Ativo,
+    string? Pin = null);
 
 public sealed record RedefinirSenhaRequest(string Senha);
+public sealed record RedefinirPinRequest(string Pin);
 
 public sealed record PerfilRequest(
     Guid? Id,

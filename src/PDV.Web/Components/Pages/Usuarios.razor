@@ -27,6 +27,12 @@ else
                         <div class="form-text">A senha deve ter pelo menos 12 caracteres. Ela nunca é exibida após salvar.</div>
                     </div>
                     <div class="mb-3">
+                        <label class="form-label" for="usuario-pin">@(_form.Id is null ? "PIN inicial (opcional)" : "Novo PIN (opcional)")</label>
+                        <InputText id="usuario-pin" class="form-control" type="password" inputmode="numeric" maxlength="8"
+                                   @bind-Value="_form.Pin" autocomplete="off" />
+                        <div class="form-text">Use de 4 a 8 dígitos para autorizar operações sensíveis no caixa.</div>
+                    </div>
+                    <div class="mb-3">
                         <label class="form-label" for="usuario-perfil">Perfil</label>
                         <InputSelect id="usuario-perfil" class="form-select" @bind-Value="_form.PerfilId">
                             <option value="@Guid.Empty">Selecione...</option>
@@ -65,6 +71,9 @@ else
                         <button type="button" class="btn btn-outline-warning me-2"
                                 disabled="@(_salvando || string.IsNullOrWhiteSpace(_form.Senha))"
                                 @onclick="RedefinirSenhaAsync">Redefinir senha</button>
+                        <button type="button" class="btn btn-outline-warning me-2"
+                                disabled="@(_salvando || string.IsNullOrWhiteSpace(_form.Pin))"
+                                @onclick="RedefinirPinAsync">Redefinir PIN</button>
                         <button type="button" class="btn btn-outline-secondary" @onclick="Novo">Cancelar edição</button>
                     }
                 </EditForm>
@@ -189,7 +198,7 @@ else
         {
             await Api.SalvarUsuarioAsync(new PdvApiClient.UsuarioRequest(
                 _form.Id, _form.Nome, _form.Login, _form.Email, _form.Senha,
-                _form.PerfilId, _form.FiliaisIds.ToArray(), _form.Status));
+                _form.PerfilId, _form.FiliaisIds.ToArray(), _form.Status, _form.Pin));
             Novo();
             _aviso = "Cadastro de usuário salvo.";
             await BuscarAsync();
@@ -213,6 +222,26 @@ else
             await Api.RedefinirSenhaUsuarioAsync(usuarioId, _form.Senha ?? "");
             _form.Senha = null;
             _aviso = "Senha redefinida. As sessões antigas do usuário foram encerradas.";
+        }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = e.Message;
+        }
+        finally { _salvando = false; }
+    }
+
+    private async Task RedefinirPinAsync()
+    {
+        if (_form.Id is not Guid usuarioId)
+            return;
+
+        _salvando = true;
+        _erro = _aviso = null;
+        try
+        {
+            await Api.RedefinirPinUsuarioAsync(usuarioId, _form.Pin ?? "");
+            _form.Pin = null;
+            _aviso = "PIN redefinido.";
         }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
         {
@@ -300,6 +329,7 @@ else
         public string Login { get; set; } = "";
         public string? Email { get; set; }
         public string? Senha { get; set; }
+        public string? Pin { get; set; }
         public Guid PerfilId { get; set; }
         public HashSet<Guid> FiliaisIds { get; set; } = [];
         public int Status { get; set; } = 1;

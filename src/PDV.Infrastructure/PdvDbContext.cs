@@ -29,6 +29,7 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options, IUsuarioAtual 
     public DbSet<MovimentacaoCaixa> MovimentacoesCaixa => Set<MovimentacaoCaixa>();
     public DbSet<Venda> Vendas => Set<Venda>();
     public DbSet<Cliente> Clientes => Set<Cliente>();
+    public DbSet<MovimentoCreditoCliente> MovimentosCreditosClientes => Set<MovimentoCreditoCliente>();
     public DbSet<DevolucaoVenda> DevolucoesVendas => Set<DevolucaoVenda>();
     public DbSet<MotivoDevolucao> MotivosDevolucao => Set<MotivoDevolucao>();
     public DbSet<PoliticaDevolucao> PoliticasDevolucao => Set<PoliticaDevolucao>();

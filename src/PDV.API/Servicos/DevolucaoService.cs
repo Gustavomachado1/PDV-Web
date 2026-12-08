@@ -240,6 +240,41 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
             }
         }
 
+        if (request.GerarCreditoCliente)
+        {
+            if (venda.ClienteId is not Guid clienteId)
+                throw new DevolucaoException(400, "Identifique o cliente na venda original para gerar crédito.");
+            var cliente = await db.Clientes.SingleOrDefaultAsync(x => x.Id == clienteId && x.Ativo, ct)
+                ?? throw new DevolucaoException(404, "Cliente da venda não encontrado ou está inativo.");
+            var saldoAnterior = cliente.SaldoCredito;
+            cliente.SaldoCredito = decimal.Round(cliente.SaldoCredito + total, 2, MidpointRounding.AwayFromZero);
+            db.MovimentosCreditosClientes.Add(new MovimentoCreditoCliente
+            {
+                EmpresaId = empresaId,
+                ClienteId = cliente.Id,
+                DevolucaoVendaId = devolucao.Id,
+                UsuarioId = uid,
+                Tipo = TipoMovimentoCreditoCliente.GeracaoDevolucao,
+                Valor = total,
+                SaldoAnterior = saldoAnterior,
+                SaldoResultante = cliente.SaldoCredito,
+                Justificativa = $"Crédito gerado pela devolução {devolucao.Id}",
+                OcorridoEmUtc = devolucao.DevolvidaEmUtc
+            });
+            db.PagamentosDevolucoesVendas.Add(new PagamentoDevolucaoVenda
+            {
+                EmpresaId = empresaId,
+                FilialId = venda.FilialId,
+                DevolucaoVendaId = devolucao.Id,
+                Forma = FormaPagamento.CreditoCliente,
+                Valor = total,
+                EstornoExternoConfirmado = true
+            });
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return new DevolucaoConcluidaDto(devolucao.Id, total, devolucao.DevolvidaEmUtc);
+        }
+
         var restante = total;
         var dinheiroDevolvido = 0m;
         foreach (var pagamento in pagosOriginais.OrderBy(x => x.Forma))
@@ -313,7 +348,7 @@ public sealed class DevolucaoService(PdvDbContext db, IUsuarioAtual atual, Autor
 public sealed record ItemDevolucaoSolicitado(Guid ItemVendaId, decimal Quantidade, DestinoItemDevolvido Destino);
 public sealed record RegistrarDevolucaoRequest(Guid MotivoDevolucaoId, Guid OperacaoCaixaId,
     IReadOnlyList<ItemDevolucaoSolicitado> Itens, bool ConfirmouEstornoFinanceiro,
-    string? JustificativaForaDoPrazo = null);
+    string? JustificativaForaDoPrazo = null, bool GerarCreditoCliente = false);
 public sealed record MotivoDevolucaoDto(Guid Id, string Nome, bool Padrao, bool Ativo);
 public sealed record MotivosDevolucaoDto(IReadOnlyList<MotivoDevolucaoDto> Motivos, bool PodeGerenciar,
     int PrazoDias, bool PermiteForaDoPrazo, bool PermiteAposFechamento, bool PodeGerenciarPolitica);

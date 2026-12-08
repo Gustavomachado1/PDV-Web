@@ -142,6 +142,57 @@ public class DevolucaoServiceTests
     }
 
     [Fact]
+    public async Task DevolucaoPodeGerarCreditoNoClienteIdentificado()
+    {
+        await using var contexto = await CriarContextoAsync(permiteAposFechamento: true);
+        var cliente = new Cliente
+        {
+            EmpresaId = contexto.Venda.EmpresaId,
+            Nome = "Cliente crédito",
+            Ativo = true
+        };
+        contexto.Db.Clientes.Add(cliente);
+        contexto.Venda.ClienteId = cliente.Id;
+        await contexto.Db.SaveChangesAsync();
+
+        await contexto.Servico.RegistrarAsync(
+            contexto.Venda.Id,
+            new RegistrarDevolucaoRequest(
+                contexto.Motivo.Id,
+                contexto.OperacaoAberta.Id,
+                [new ItemDevolucaoSolicitado(contexto.ItemVenda.Id, 1m, DestinoItemDevolvido.ReintegrarEstoque)],
+                ConfirmouEstornoFinanceiro: true,
+                GerarCreditoCliente: true),
+            CancellationToken.None);
+
+        var atualizado = await contexto.Db.Clientes.SingleAsync(x => x.Id == cliente.Id);
+        Assert.Equal(10m, atualizado.SaldoCredito);
+        var movimento = await contexto.Db.MovimentosCreditosClientes.SingleAsync();
+        Assert.Equal(TipoMovimentoCreditoCliente.GeracaoDevolucao, movimento.Tipo);
+        Assert.Equal(10m, movimento.Valor);
+        Assert.Equal(10m, movimento.SaldoResultante);
+    }
+
+    [Fact]
+    public async Task DevolucaoComCreditoExigeClienteIdentificado()
+    {
+        await using var contexto = await CriarContextoAsync(permiteAposFechamento: true);
+
+        var erro = await Assert.ThrowsAsync<DevolucaoException>(() =>
+            contexto.Servico.RegistrarAsync(
+                contexto.Venda.Id,
+                new RegistrarDevolucaoRequest(
+                    contexto.Motivo.Id,
+                    contexto.OperacaoAberta.Id,
+                    [new ItemDevolucaoSolicitado(contexto.ItemVenda.Id, 1m, DestinoItemDevolvido.ReintegrarEstoque)],
+                    ConfirmouEstornoFinanceiro: true,
+                    GerarCreditoCliente: true),
+                CancellationToken.None));
+
+        Assert.Equal(400, erro.StatusCode);
+    }
+
+    [Fact]
     public async Task DevolucoesParciaisAcumuladasNaoPodemExcederQuantidadeVendida()
     {
         await using var contexto = await CriarContextoAsync(permiteAposFechamento: true);

@@ -86,7 +86,31 @@ public class Cliente : EntidadeBase, IEmpresaScoped, IAuditavel
     public string? Documento { get; set; }
     public string? Telefone { get; set; }
     public string? Email { get; set; }
+    public decimal SaldoCredito { get; set; }
     public bool Ativo { get; set; } = true;
+}
+
+public enum TipoMovimentoCreditoCliente
+{
+    GeracaoDevolucao = 1,
+    UtilizacaoVenda = 2,
+    RestauracaoCancelamento = 3,
+    AjusteManual = 4
+}
+
+public class MovimentoCreditoCliente : EntidadeBase, IEmpresaScoped, IAuditavel
+{
+    public Guid EmpresaId { get; set; }
+    public Guid ClienteId { get; set; }
+    public Guid? DevolucaoVendaId { get; set; }
+    public Guid? VendaId { get; set; }
+    public Guid UsuarioId { get; set; }
+    public TipoMovimentoCreditoCliente Tipo { get; set; }
+    public decimal Valor { get; set; }
+    public decimal SaldoAnterior { get; set; }
+    public decimal SaldoResultante { get; set; }
+    public string? Justificativa { get; set; }
+    public DateTime OcorridoEmUtc { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>Snapshot do preço vigente no instante em que o produto entrou no carrinho.</summary>
@@ -112,7 +136,7 @@ public class ItemVenda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel
     public string? JustificativaRemocao { get; set; }
 }
 
-public enum FormaPagamento { Dinheiro = 1, Pix = 2, Credito = 3, Debito = 4 }
+public enum FormaPagamento { Dinheiro = 1, Pix = 2, Credito = 3, Debito = 4, CreditoCliente = 5 }
 
 /// <summary>Pagamento registrado para uma venda finalizada.</summary>
 public class PagamentoVenda : EntidadeBase, IEmpresaScoped, IFilialScoped, IAuditavel

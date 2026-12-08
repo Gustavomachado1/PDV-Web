@@ -112,6 +112,51 @@ public class PdvServiceTests
     }
 
     [Fact]
+    public async Task VendaUtilizaCreditoDoClienteSemPermitirSaldoNegativo()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        var produto = await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 2m);
+        var cliente = new Cliente
+        {
+            EmpresaId = contexto.Empresa.Id,
+            Nome = "Cliente crédito",
+            SaldoCredito = 7m,
+            Ativo = true
+        };
+        contexto.Db.Clientes.Add(cliente);
+        contexto.Db.ConfiguracoesPagamentoFiliais.Add(new ConfiguracaoPagamentoFilial
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            PermitePagamentoDividido = true
+        });
+        await contexto.Db.SaveChangesAsync();
+
+        await contexto.Pdv.FinalizarVendaAsync(
+            contexto.Caixa.Id,
+            new FinalizarVendaPdvRequest(
+                [
+                    new PagamentoPdvRequest(FormaPagamento.CreditoCliente, 7m, null),
+                    new PagamentoPdvRequest(FormaPagamento.Pix, 3m, 3m)
+                ],
+                cliente.Id),
+            CancellationToken.None);
+
+        Assert.Equal(0m, (await contexto.Db.Clientes.SingleAsync(x => x.Id == cliente.Id)).SaldoCredito);
+        Assert.Equal(TipoMovimentoCreditoCliente.UtilizacaoVenda,
+            (await contexto.Db.MovimentosCreditosClientes.SingleAsync()).Tipo);
+
+        var erro = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.FinalizarVendaAsync(
+                contexto.Caixa.Id,
+                new FinalizarVendaPdvRequest(
+                    [new PagamentoPdvRequest(FormaPagamento.CreditoCliente, 1m, null)],
+                    cliente.Id),
+                CancellationToken.None));
+        Assert.Equal(409, erro.StatusCode);
+    }
+
+    [Fact]
     public async Task FinalizacaoComPagamentoDiferenteDoTotalFalhaSemAlterarVenda()
     {
         await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
@@ -216,6 +261,83 @@ public class PdvServiceTests
         Assert.Equal(409, erro.StatusCode);
         Assert.False(await contexto.Db.Vendas.AnyAsync());
         Assert.False(await contexto.Db.PagamentosVenda.AnyAsync());
+    }
+
+    [Fact]
+    public async Task AlteracaoDePrecoAposAdicionarItemBloqueiaFinalizacao()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        var produto = await CriarProdutoAsync(contexto.Db, StatusProduto.Ativo, "7890012345678");
+        var condicao = new CondicaoComercialProduto
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            ProdutoId = produto.Id,
+            PrecoVenda = 10m
+        };
+        contexto.Db.CondicoesComerciaisProdutos.Add(condicao);
+        contexto.Db.SaldosEstoque.Add(new SaldoEstoque
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            ProdutoId = produto.Id,
+            Quantidade = 5,
+            Disponivel = true
+        });
+        await contexto.Db.SaveChangesAsync();
+        await contexto.Pdv.AdicionarItemAsync(
+            contexto.Caixa.Id,
+            new AdicionarItemPdvRequest(produto.Id, 1),
+            CancellationToken.None);
+
+        condicao.PrecoVenda = 12m;
+        await contexto.Db.SaveChangesAsync();
+
+        var erro = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.FinalizarVendaAsync(
+                contexto.Caixa.Id,
+                new FinalizarVendaPdvRequest(
+                    [new PagamentoPdvRequest(FormaPagamento.Dinheiro, 10m, 10m)],
+                    null),
+                CancellationToken.None));
+
+        Assert.Equal(409, erro.StatusCode);
+        Assert.Equal(StatusVenda.EmAndamento, await contexto.Db.Vendas
+            .Select(x => x.Status).SingleAsync());
+        Assert.False(await contexto.Db.PagamentosVenda.AnyAsync());
+        Assert.Equal(5m, await contexto.Db.SaldosEstoque
+            .Select(x => x.Quantidade).SingleAsync());
+    }
+
+    [Fact]
+    public async Task SegundaFinalizacaoDaMesmaVendaFalhaSemDuplicarPagamentoOuEstoque()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        var produto = await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 2m);
+
+        var finalizacao = await contexto.Pdv.FinalizarVendaAsync(
+            contexto.Caixa.Id,
+            new FinalizarVendaPdvRequest(
+                [new PagamentoPdvRequest(FormaPagamento.Dinheiro, 10m, 10m)],
+                null),
+            CancellationToken.None);
+
+        var erro = await Assert.ThrowsAsync<PdvException>(() =>
+            contexto.Pdv.FinalizarVendaAsync(
+                contexto.Caixa.Id,
+                new FinalizarVendaPdvRequest(
+                    [new PagamentoPdvRequest(FormaPagamento.Dinheiro, 10m, 10m)],
+                    null),
+                CancellationToken.None));
+
+        Assert.Equal(409, erro.StatusCode);
+        Assert.Equal(1, await contexto.Db.PagamentosVenda.CountAsync());
+        Assert.Equal(1m, await contexto.Db.SaldosEstoque
+            .Where(x => x.ProdutoId == produto.Id)
+            .Select(x => x.Quantidade).SingleAsync());
+        Assert.Equal(StatusVenda.Finalizada, await contexto.Db.Vendas
+            .Where(x => x.Id == finalizacao.VendaId)
+            .Select(x => x.Status).SingleAsync());
     }
 
     [Fact]

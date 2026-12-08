@@ -124,7 +124,7 @@ else
                     @foreach (var pagamento in _pagamentos)
                     {
                         <div class="row g-2 align-items-end mb-2" @key="pagamento.Forma">
-                            <div class="col-md-3"><label class="form-label">Forma</label><select class="form-select" @bind="pagamento.Forma"><option value="1">Dinheiro</option><option value="2">PIX</option><option value="3">Crédito</option><option value="4">Débito</option></select></div>
+                            <div class="col-md-3"><label class="form-label">Forma</label><select class="form-select" @bind="pagamento.Forma"><option value="1">Dinheiro</option><option value="2">PIX</option><option value="3">Cartão de crédito</option><option value="4">Cartão de débito</option><option value="5">Crédito do cliente</option></select></div>
                             <div class="col-md-3"><label class="form-label">Valor</label><input class="form-control" type="number" min="0.01" step="0.01" @bind="pagamento.Valor" @bind:after="MarcarPagamentoAlterado" /></div>
                             <div class="col-md-3"><label class="form-label">Recebido (opcional)</label><input class="form-control" type="number" min="0" step="0.01" @bind="pagamento.ValorRecebido" /></div>
                             <div class="col-md-3"><button class="btn btn-outline-danger" @onclick="() => _pagamentos.Remove(pagamento)" disabled="@(_pagamentos.Count == 1 || _finalizando)">Remover forma</button></div>
@@ -223,8 +223,8 @@ else
                     <p>A venda contém @_vendaRetomada.QuantidadeItens item(ns), totalizando @FormatarMoeda(_vendaRetomada.Total). O estoque será revalidado.</p>
                     <label class="form-label" for="pdv-retomada-login">Login do autorizador, se o estoque for insuficiente</label>
                     <InputText id="pdv-retomada-login" class="form-control mb-2" autocomplete="username" @bind-Value="_loginAutorizadorRetomada" />
-                    <label class="form-label" for="pdv-retomada-senha">Senha do autorizador, se necessário</label>
-                    <InputText id="pdv-retomada-senha" type="password" class="form-control mb-3" autocomplete="current-password" @bind-Value="_senhaAutorizadorRetomada" />
+                    <label class="form-label" for="pdv-retomada-pin">PIN do autorizador, se necessário</label>
+                    <InputText id="pdv-retomada-pin" type="password" inputmode="numeric" maxlength="8" class="form-control mb-3" autocomplete="off" @bind-Value="_pinAutorizadorRetomada" />
                     <button class="btn btn-primary me-2" @onclick="ConfirmarRetomadaAsync" disabled="@_retomando">
                         @(_retomando ? "Retomando..." : "Confirmar retomada")
                     </button>
@@ -245,8 +245,8 @@ else
                             <InputText id="pdv-autorizador-login" class="form-control" autocomplete="username" @bind-Value="_autorizadorLogin" />
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label" for="pdv-autorizador-senha">Senha do autorizador, se necessário</label>
-                            <InputText id="pdv-autorizador-senha" type="password" class="form-control" autocomplete="current-password" @bind-Value="_autorizadorSenha" />
+                            <label class="form-label" for="pdv-autorizador-pin">PIN do autorizador, se necessário</label>
+                            <InputText id="pdv-autorizador-pin" type="password" inputmode="numeric" maxlength="8" class="form-control" autocomplete="off" @bind-Value="_autorizadorPin" />
                         </div>
                         <div class="col-12">
                             <label class="form-label" for="pdv-remocao-justificativa">Justificativa, quando aplicável</label>
@@ -375,10 +375,10 @@ else
     private PdvApiClient.ItemCarrinhoDto? _itemRemocao;
     private PdvApiClient.VendaSuspensaDto? _vendaRetomada;
     private string _autorizadorLogin = "";
-    private string _autorizadorSenha = "";
+    private string _autorizadorPin = "";
     private string _justificativaRemocao = "";
     private string _loginAutorizadorRetomada = "";
-    private string _senhaAutorizadorRetomada = "";
+    private string _pinAutorizadorRetomada = "";
     private readonly Dictionary<Guid, decimal> _quantidades = [];
     private readonly Dictionary<Guid, decimal> _quantidadesBusca = [];
     private PesquisaForm _form = new();
@@ -494,7 +494,7 @@ else
         _erro = null;
         _itemRemocao = item;
         _autorizadorLogin = "";
-        _autorizadorSenha = "";
+        _autorizadorPin = "";
         _justificativaRemocao = "";
     }
 
@@ -508,7 +508,7 @@ else
         try
         {
             DefinirCarrinho(await ApiPdv.RemoverItemAsync(caixaId, _itemRemocao.ItemId,
-                _autorizadorLogin, _autorizadorSenha, _justificativaRemocao));
+                _autorizadorLogin, null, _justificativaRemocao, _autorizadorPin));
             _itemRemocao = null;
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
@@ -563,7 +563,7 @@ else
 
     private static string NomeFormaPagamento(int forma) => forma switch
     {
-        1 => "Dinheiro", 2 => "PIX", 3 => "Crédito", 4 => "Débito", _ => "Outro"
+        1 => "Dinheiro", 2 => "PIX", 3 => "Cartão de crédito", 4 => "Cartão de débito", 5 => "Crédito do cliente", _ => "Outro"
     };
 
     private void PrepararRetomada(PdvApiClient.VendaSuspensaDto venda)
@@ -571,7 +571,7 @@ else
         _erro = null;
         _vendaRetomada = venda;
         _loginAutorizadorRetomada = "";
-        _senhaAutorizadorRetomada = "";
+        _pinAutorizadorRetomada = "";
     }
 
     private void PrepararCancelamento(Guid vendaId, string descricao)
@@ -617,7 +617,7 @@ else
         try
         {
             DefinirCarrinho(await ApiPdv.RetomarVendaAsync(caixaId, _vendaRetomada.VendaId,
-                _loginAutorizadorRetomada, _senhaAutorizadorRetomada));
+                _loginAutorizadorRetomada, null, _pinAutorizadorRetomada));
             _vendaRetomada = null;
             _vendasSuspensas = await ApiPdv.ListarVendasSuspensasAsync(caixaId);
         }

@@ -81,6 +81,7 @@
         </tbody></table></div>
         <div class="mb-3"><label class="form-label" for="devolucao-motivo">Motivo (obrigatório)</label><select id="devolucao-motivo" class="form-select" @bind="_motivoId"><option value="">Selecione o motivo</option>@foreach (var motivo in _motivos?.Motivos.Where(x => x.Ativo) ?? []) { <option value="@motivo.Id">@motivo.Nome</option> }</select></div>
         @if (_venda.ForaDoPrazo) { <div class="mb-3"><label class="form-label" for="devolucao-justificativa">Justificativa fora do prazo</label><textarea id="devolucao-justificativa" class="form-control" maxlength="500" @bind="_justificativaForaDoPrazo"></textarea></div> }
+        <div class="form-check mb-3"><input id="devolucao-credito" class="form-check-input" type="checkbox" @bind="_gerarCreditoCliente" /><label class="form-check-label" for="devolucao-credito">Gerar crédito no cadastro do cliente identificado na venda.</label></div>
         <div class="form-check mb-3"><input id="devolucao-estorno" class="form-check-input" type="checkbox" @bind="_confirmouEstorno" /><label class="form-check-label" for="devolucao-estorno">Confirmo que a devolução financeira ao cliente foi realizada, incluindo eventual estorno externo.</label></div>
         <button class="btn btn-danger" @onclick="ConfirmarAsync" disabled="@(_salvando || !_confirmouEstorno || (_venda.ForaDoPrazo && !_venda.PodeAutorizarForaDoPrazo))">@(_salvando ? "Registrando..." : "Registrar devolução")</button>
     </div></section>
@@ -129,7 +130,7 @@
     private readonly Dictionary<Guid, decimal> _quantidades = [];
     private readonly Dictionary<Guid, int> _destinos = [];
     private string? _erro;
-    private bool _carregando, _salvando, _confirmouEstorno;
+    private bool _carregando, _salvando, _confirmouEstorno, _gerarCreditoCliente;
     protected override async Task OnInitializedAsync() => await CarregarMotivosAsync();
     private async Task CarregarMotivosAsync()
     {
@@ -162,9 +163,12 @@
         _salvando = true; _erro = null;
         try
         {
-            _resultado = await Api.RegistrarDevolucaoAsync(_venda.VendaId, _motivoId.Value, _operacaoDevolucaoId.Value, itens, _confirmouEstorno, _justificativaForaDoPrazo);
+            _resultado = await Api.RegistrarDevolucaoAsync(_venda.VendaId, _motivoId.Value,
+                _operacaoDevolucaoId.Value, itens, _confirmouEstorno,
+                _justificativaForaDoPrazo, _gerarCreditoCliente);
             _historico = await Api.HistoricoDevolucoesAsync(_venda.VendaId);
-            _venda = null; _motivoId = null; _operacaoDevolucaoId = null; _confirmouEstorno = false; _justificativaForaDoPrazo = "";
+            _venda = null; _motivoId = null; _operacaoDevolucaoId = null;
+            _confirmouEstorno = false; _gerarCreditoCliente = false; _justificativaForaDoPrazo = "";
         }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException) { _erro = e.Message; }
         finally { _salvando = false; }

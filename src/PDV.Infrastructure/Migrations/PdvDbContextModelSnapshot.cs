@@ -291,6 +291,10 @@ namespace PDV.Infrastructure.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<decimal>("SaldoCredito")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<string>("Telefone")
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
@@ -1029,6 +1033,65 @@ namespace PDV.Infrastructure.Migrations
                     b.ToTable("MovimentacoesCaixa");
                 });
 
+            modelBuilder.Entity("PDV.Domain.MovimentoCreditoCliente", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ClienteId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("DevolucaoVendaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Justificativa")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("OcorridoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<decimal>("SaldoAnterior")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("SaldoResultante")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("Tipo")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Valor")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid?>("VendaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmpresaId", "ClienteId", "OcorridoEmUtc");
+
+                    b.ToTable("MovimentosCreditosClientes");
+                });
+
             modelBuilder.Entity("PDV.Domain.MovimentoEstoque", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1447,6 +1510,9 @@ namespace PDV.Infrastructure.Migrations
 
                     b.Property<Guid>("EmpresaId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("PermiteAposFechamento")
+                        .HasColumnType("bit");
 
                     b.Property<bool>("PermiteForaDoPrazo")
                         .HasColumnType("bit");
@@ -2142,6 +2208,16 @@ namespace PDV.Infrastructure.Migrations
                         .WithMany()
                         .HasForeignKey("EmpresaId", "FilialId", "OperacaoCaixaId")
                         .HasPrincipalKey("EmpresaId", "FilialId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PDV.Domain.MovimentoCreditoCliente", b =>
+                {
+                    b.HasOne("PDV.Domain.Cliente", null)
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "ClienteId")
+                        .HasPrincipalKey("EmpresaId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

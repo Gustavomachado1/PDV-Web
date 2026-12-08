@@ -336,11 +336,28 @@ internal class ClienteConfig : IEntityTypeConfiguration<Cliente>
         b.Property(x => x.Documento).HasMaxLength(14);
         b.Property(x => x.Telefone).HasMaxLength(20);
         b.Property(x => x.Email).HasMaxLength(254);
+        b.Property(x => x.SaldoCredito).HasPrecision(18, 2);
         b.Property(x => x.Ativo).IsRequired();
         b.HasAlternateKey(x => new { x.EmpresaId, x.Id });
         b.HasIndex(x => new { x.EmpresaId, x.Documento }).IsUnique()
             .HasFilter("[Documento] IS NOT NULL");
         b.HasIndex(x => new { x.EmpresaId, x.Nome });
+    }
+}
+
+internal class MovimentoCreditoClienteConfig : IEntityTypeConfiguration<MovimentoCreditoCliente>
+{
+    public void Configure(EntityTypeBuilder<MovimentoCreditoCliente> b)
+    {
+        b.Property(x => x.Tipo).IsRequired();
+        b.Property(x => x.Valor).HasPrecision(18, 2);
+        b.Property(x => x.SaldoAnterior).HasPrecision(18, 2);
+        b.Property(x => x.SaldoResultante).HasPrecision(18, 2);
+        b.Property(x => x.Justificativa).HasMaxLength(500);
+        b.HasIndex(x => new { x.EmpresaId, x.ClienteId, x.OcorridoEmUtc });
+        b.HasOne<Cliente>().WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.ClienteId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
     }
 }
 

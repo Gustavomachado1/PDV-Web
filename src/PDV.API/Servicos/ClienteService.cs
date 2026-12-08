@@ -18,7 +18,7 @@ public sealed class ClienteService(PdvDbContext db, IUsuarioAtual atual, Autoriz
             query = query.Where(x => x.Nome.Contains(termo) || (documento != null && x.Documento == documento));
         }
         return await query.OrderBy(x => x.Nome).Take(50)
-            .Select(x => new ClienteDto(x.Id, x.Nome, x.Documento, x.Telefone, x.Email, x.Ativo)).ToListAsync(ct);
+            .Select(x => new ClienteDto(x.Id, x.Nome, x.Documento, x.Telefone, x.Email, x.SaldoCredito, x.Ativo)).ToListAsync(ct);
     }
 
     public async Task<ClienteDto> SalvarAsync(ClienteRequest? request, CancellationToken ct)
@@ -45,7 +45,8 @@ public sealed class ClienteService(PdvDbContext db, IUsuarioAtual atual, Autoriz
         cliente.Nome = request.Nome.Trim(); cliente.Documento = documento;
         cliente.Telefone = telefone; cliente.Email = email; cliente.Ativo = request.Ativo;
         await db.SaveChangesAsync(ct);
-        return new ClienteDto(cliente.Id, cliente.Nome, cliente.Documento, cliente.Telefone, cliente.Email, cliente.Ativo);
+        return new ClienteDto(cliente.Id, cliente.Nome, cliente.Documento, cliente.Telefone, cliente.Email,
+            cliente.SaldoCredito, cliente.Ativo);
     }
 
     public async Task<IReadOnlyList<CompraClienteDto>> HistoricoAsync(Guid id, CancellationToken ct)
@@ -106,7 +107,8 @@ public sealed class ClienteService(PdvDbContext db, IUsuarioAtual atual, Autoriz
 }
 
 public sealed record ClienteRequest(Guid? Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo = true);
-public sealed record ClienteDto(Guid Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo);
+public sealed record ClienteDto(Guid Id, string Nome, string? Documento, string? Telefone, string? Email,
+    decimal SaldoCredito, bool Ativo);
 public sealed record CompraClienteDto(Guid VendaId, DateTime? FinalizadaEmUtc, StatusVenda Status, decimal Total);
 public sealed class ClienteException(int statusCode, string mensagem, string campo = "cliente") : Exception(mensagem)
 {

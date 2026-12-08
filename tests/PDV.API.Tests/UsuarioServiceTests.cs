@@ -319,6 +319,43 @@ public class UsuarioServiceTests
         Assert.Equal(403, erro.StatusCode);
     }
 
+    [Fact]
+    public async Task AdministradorPodeDefinirPinArmazenadoComoHash()
+    {
+        await using var contexto = await CriarContextoAsync();
+        var alvo = await contexto.Db.Usuarios
+            .Where(x => x.Login == "gestor")
+            .SingleAsync();
+
+        await contexto.Servico.RedefinirPinAsync(
+            alvo.Id,
+            new RedefinirPinRequest("4829"),
+            CancellationToken.None);
+
+        var atualizado = await contexto.Db.Usuarios.SingleAsync(x => x.Id == alvo.Id);
+        Assert.NotEqual("4829", atualizado.PinHash);
+        Assert.Equal(PasswordVerificationResult.Success,
+            contexto.PasswordHasher.VerifyHashedPassword(atualizado, atualizado.PinHash!, "4829"));
+    }
+
+    [Fact]
+    public async Task RedefinicaoRejeitaPinNaoNumerico()
+    {
+        await using var contexto = await CriarContextoAsync();
+        var alvo = await contexto.Db.Usuarios
+            .Where(x => x.Login == "gestor")
+            .SingleAsync();
+
+        var erro = await Assert.ThrowsAsync<UsuarioException>(() =>
+            contexto.Servico.RedefinirPinAsync(
+                alvo.Id,
+                new RedefinirPinRequest("12AB"),
+                CancellationToken.None));
+
+        Assert.Equal(400, erro.StatusCode);
+        Assert.Equal("pin", erro.Campo);
+    }
+
     private static async Task<ContextoTeste> CriarContextoAsync(
         bool atorAdministrador = true, bool atorPodeGerenciar = true, int maxUsuarios = 10)
     {
