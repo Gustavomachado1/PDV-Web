@@ -60,6 +60,34 @@ public sealed class PdvService(
                 .Where(x => x.VendaId == venda.Id && !x.Estorno).ToListAsync(ct);
             if (pagamentosOriginais.Count == 0)
                 throw PdvException.Conflito("A venda não possui pagamentos registrados para estornar.");
+            var creditoUtilizado = pagamentosOriginais
+                .Where(x => x.Forma == FormaPagamento.CreditoCliente)
+                .Sum(x => x.Valor);
+            if (creditoUtilizado > 0)
+            {
+                if (venda.ClienteId is not Guid clienteId)
+                    throw PdvException.Conflito("A venda utilizada com crédito não possui cliente vinculado.");
+                var cliente = await db.Clientes.SingleOrDefaultAsync(x => x.Id == clienteId, ct)
+                    ?? throw PdvException.Conflito("O cliente vinculado ao crédito não foi encontrado.");
+                var saldoAnterior = cliente.SaldoCredito;
+                cliente.SaldoCredito = decimal.Round(
+                    cliente.SaldoCredito + creditoUtilizado,
+                    2,
+                    MidpointRounding.AwayFromZero);
+                db.MovimentosCreditosClientes.Add(new MovimentoCreditoCliente
+                {
+                    EmpresaId = venda.EmpresaId,
+                    ClienteId = cliente.Id,
+                    VendaId = venda.Id,
+                    UsuarioId = usuarioId,
+                    Tipo = TipoMovimentoCreditoCliente.RestauracaoCancelamento,
+                    Valor = creditoUtilizado,
+                    SaldoAnterior = saldoAnterior,
+                    SaldoResultante = cliente.SaldoCredito,
+                    Justificativa = $"Crédito restaurado pelo cancelamento da venda {venda.Id}",
+                    OcorridoEmUtc = DateTime.UtcNow
+                });
+            }
             var itensEstorno = await db.ItensVenda.Where(x => x.VendaId == venda.Id && !x.Removido).ToListAsync(ct);
             var quantidades = itensEstorno.GroupBy(x => x.ProdutoId)
                 .Select(g => new { ProdutoId = g.Key, Quantidade = g.Sum(i => i.Quantidade) }).ToList();

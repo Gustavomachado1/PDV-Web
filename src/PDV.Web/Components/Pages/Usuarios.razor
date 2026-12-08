@@ -70,13 +70,24 @@ else
                     {
                         <button type="button" class="btn btn-outline-warning me-2"
                                 disabled="@(_salvando || string.IsNullOrWhiteSpace(_form.Senha))"
-                                @onclick="RedefinirSenhaAsync">Redefinir senha</button>
+                                @onclick="PrepararRedefinicaoSenha">Redefinir senha</button>
                         <button type="button" class="btn btn-outline-warning me-2"
                                 disabled="@(_salvando || string.IsNullOrWhiteSpace(_form.Pin))"
                                 @onclick="RedefinirPinAsync">Redefinir PIN</button>
                         <button type="button" class="btn btn-outline-secondary" @onclick="Novo">Cancelar edição</button>
                     }
                 </EditForm>
+                @if (_confirmarRedefinicaoSenha)
+                {
+                    <div class="alert alert-warning mt-3" role="alert">
+                        <p class="mb-2"><strong>Confirmar redefinição da senha de @_form.Nome?</strong></p>
+                        <p class="small mb-3">Todas as sessões antigas desse usuário serão encerradas.</p>
+                        <button type="button" class="btn btn-warning me-2" disabled="@_salvando"
+                                @onclick="RedefinirSenhaAsync">@(_salvando ? "Redefinindo..." : "Confirmar redefinição")</button>
+                        <button type="button" class="btn btn-outline-secondary" disabled="@_salvando"
+                                @onclick="CancelarRedefinicaoSenha">Cancelar</button>
+                    </div>
+                }
             </div></section>
         </div>
         <div class="col-lg-7">
@@ -172,6 +183,7 @@ else
     private string _busca = "";
     private string? _erro, _aviso;
     private bool _carregando = true, _salvando, _salvandoPerfil;
+    private bool _confirmarRedefinicaoSenha;
 
     protected override async Task OnInitializedAsync() => await BuscarAsync();
 
@@ -221,6 +233,7 @@ else
         {
             await Api.RedefinirSenhaUsuarioAsync(usuarioId, _form.Senha ?? "");
             _form.Senha = null;
+            _confirmarRedefinicaoSenha = false;
             _aviso = "Senha redefinida. As sessões antigas do usuário foram encerradas.";
         }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
@@ -229,6 +242,16 @@ else
         }
         finally { _salvando = false; }
     }
+
+    private void PrepararRedefinicaoSenha()
+    {
+        _erro = null;
+        _aviso = null;
+        _confirmarRedefinicaoSenha = true;
+    }
+
+    private void CancelarRedefinicaoSenha()
+        => _confirmarRedefinicaoSenha = false;
 
     private async Task RedefinirPinAsync()
     {
@@ -271,7 +294,9 @@ else
     }
 
     private void Editar(PdvApiClient.UsuarioDto usuario)
-        => _form = new UsuariosForm
+    {
+        _confirmarRedefinicaoSenha = false;
+        _form = new UsuariosForm
         {
             Id = usuario.Id,
             Nome = usuario.Nome,
@@ -281,6 +306,7 @@ else
             FiliaisIds = usuario.Filiais.Select(x => x.Id).ToHashSet(),
             Status = usuario.Status
         };
+    }
 
     private void AlternarFilial(Guid filialId)
     {
@@ -303,7 +329,11 @@ else
             _perfilForm.PermissoesIds.Remove(permissaoId);
     }
 
-    private void Novo() => _form = new UsuariosForm();
+    private void Novo()
+    {
+        _confirmarRedefinicaoSenha = false;
+        _form = new UsuariosForm();
+    }
     private void NovoPerfil() => _perfilForm = new PerfilForm();
     private static string NomeStatus(int status) => status switch
     {

@@ -118,8 +118,12 @@ else
                     <div class="mb-3"><label class="form-label" for="cliente-venda">Cliente (opcional)</label>
                         <select id="cliente-venda" class="form-select" @bind="_clienteVendaId">
                             <option value="">Venda sem identificação</option>
-                            @foreach (var cliente in _clientes) { <option value="@cliente.Id">@cliente.Nome@(cliente.Documento is null ? "" : $" · {cliente.Documento}")</option> }
+                            @foreach (var cliente in _clientes) { <option value="@cliente.Id">@cliente.Nome@(cliente.Documento is null ? "" : $" · {cliente.Documento}") · Crédito @FormatarMoeda(cliente.SaldoCredito)</option> }
                         </select>
+                        @if (ClienteSelecionado is PdvApiClient.ClienteDto clienteSelecionado)
+                        {
+                            <div class="form-text">Crédito disponível: <strong>@FormatarMoeda(clienteSelecionado.SaldoCredito)</strong></div>
+                        }
                     </div>
                     @foreach (var pagamento in _pagamentos)
                     {
@@ -383,6 +387,10 @@ else
     private readonly Dictionary<Guid, decimal> _quantidadesBusca = [];
     private PesquisaForm _form = new();
     private bool HaVendaAtiva => _carrinho.VendaId is not null && _carrinho.Itens.Any(x => !x.Removido);
+    private PdvApiClient.ClienteDto? ClienteSelecionado =>
+        _clienteVendaId is Guid clienteId
+            ? _clientes.SingleOrDefault(x => x.Id == clienteId)
+            : null;
 
     protected override async Task OnInitializedAsync()
     {
@@ -550,6 +558,7 @@ else
             _comprovante = resposta;
             DefinirCarrinho(await ApiPdv.ObterCarrinhoAsync(caixaId));
             _vendasRecentes = await ApiPdv.ListarVendasRecentesAsync(caixaId);
+            _clientes = await ApiPdv.ListarClientesAsync("");
             _pagamentos.Clear(); _pagamentos.Add(new PagamentoEditavel { Forma = 1 });
             _pagamentoAlterado = false;
             _clienteVendaId = null;

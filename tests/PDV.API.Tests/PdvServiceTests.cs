@@ -157,6 +157,58 @@ public class PdvServiceTests
     }
 
     [Fact]
+    public async Task CancelamentoDeVendaRestaurarCreditoUtilizado()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        await PrepararCarrinhoAsync(contexto, preco: 10m, estoque: 2m);
+        var cliente = new Cliente
+        {
+            EmpresaId = contexto.Empresa.Id,
+            Nome = "Cliente do cancelamento",
+            SaldoCredito = 7m,
+            Ativo = true
+        };
+        contexto.Db.Clientes.Add(cliente);
+        contexto.Db.ConfiguracoesPagamentoFiliais.Add(new ConfiguracaoPagamentoFilial
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            PermitePagamentoDividido = true
+        });
+        await contexto.Db.SaveChangesAsync();
+
+        var finalizacao = await contexto.Pdv.FinalizarVendaAsync(
+            contexto.Caixa.Id,
+            new FinalizarVendaPdvRequest(
+                [
+                    new PagamentoPdvRequest(FormaPagamento.CreditoCliente, 7m, null),
+                    new PagamentoPdvRequest(FormaPagamento.Pix, 3m, null)
+                ],
+                cliente.Id),
+            CancellationToken.None);
+
+        await contexto.Pdv.CancelarVendaAsync(
+            contexto.Caixa.Id,
+            finalizacao.VendaId,
+            new CancelarVendaPdvRequest(
+                "Cancelamento solicitado pelo cliente",
+                ConfirmouEstornoFinanceiro: true),
+            CancellationToken.None);
+
+        var atualizado = await contexto.Db.Clientes.SingleAsync(x => x.Id == cliente.Id);
+        Assert.Equal(7m, atualizado.SaldoCredito);
+        var movimentos = await contexto.Db.MovimentosCreditosClientes
+            .OrderBy(x => x.Tipo)
+            .ToListAsync();
+        Assert.Equal(2, movimentos.Count);
+        var movimento = Assert.Single(movimentos,
+            x => x.Tipo == TipoMovimentoCreditoCliente.RestauracaoCancelamento);
+        Assert.Equal(7m, movimento.Valor);
+        Assert.Equal(0m, movimento.SaldoAnterior);
+        Assert.Equal(7m, movimento.SaldoResultante);
+    }
+
+    [Fact]
     public async Task FinalizacaoComPagamentoDiferenteDoTotalFalhaSemAlterarVenda()
     {
         await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
@@ -423,7 +475,8 @@ public class PdvServiceTests
         var perfil = new Perfil { EmpresaId = empresa.Id, Nome = "Operador", Tipo = TipoPerfil.Operador };
         var usuario = new Usuario { EmpresaId = empresa.Id, Nome = "Operador", Login = "operador", PerfilId = perfil.Id };
         var caixa = new Caixa { EmpresaId = empresa.Id, FilialId = filial.Id, Codigo = "01", Nome = "Balcão 1" };
-        var permissao = new Permissao { Codigo = "caixa.consultar", Descricao = "Consultar caixas" };
+        var permissaoCaixa = new Permissao { Codigo = "caixa.consultar", Descricao = "Consultar caixas" };
+        var permissaoCancelamento = new Permissao { Codigo = "venda.cancelar", Descricao = "Cancelar vendas" };
         var usuarioAtual = new UsuarioAtualFalso(empresa.Id, usuario.Id);
         var opcoes = new DbContextOptionsBuilder<PdvDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString(), new InMemoryDatabaseRoot())
@@ -436,10 +489,15 @@ public class PdvServiceTests
         db.Perfis.Add(perfil);
         db.Usuarios.Add(usuario);
         db.Caixas.Add(caixa);
-        db.Permissoes.Add(permissao);
+        db.Permissoes.Add(permissaoCaixa);
+        db.Permissoes.Add(permissaoCancelamento);
         db.PerfisPermissoes.Add(new PerfilPermissao
         {
-            EmpresaId = empresa.Id, PerfilId = perfil.Id, PermissaoId = permissao.Id
+            EmpresaId = empresa.Id, PerfilId = perfil.Id, PermissaoId = permissaoCaixa.Id
+        });
+        db.PerfisPermissoes.Add(new PerfilPermissao
+        {
+            EmpresaId = empresa.Id, PerfilId = perfil.Id, PermissaoId = permissaoCancelamento.Id
         });
         db.UsuariosFiliais.Add(new UsuarioFilial
         {
