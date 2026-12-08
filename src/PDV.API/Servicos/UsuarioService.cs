@@ -169,6 +169,30 @@ public sealed class UsuarioService(
             usuario.PerfilId, perfil.Nome, perfil.Tipo, filiais);
     }
 
+    public async Task RedefinirSenhaAsync(Guid usuarioId, RedefinirSenhaRequest? request, CancellationToken ct)
+    {
+        await ExigirPermissaoAsync(ct);
+        if (request is null || !SenhaValida(request.Senha))
+            throw UsuarioException.Validacao(
+                "A nova senha deve conter entre 12 e 1024 caracteres não controlados.", "senha");
+
+        var usuario = await db.Usuarios.SingleOrDefaultAsync(x => x.Id == usuarioId, ct)
+            ?? throw UsuarioException.NaoEncontrado("Usuário não encontrado.");
+
+        usuario.SenhaHash = passwordHasher.HashPassword(usuario, request.Senha);
+        usuario.TentativasFalhas = 0;
+        usuario.BloqueadoAteUtc = null;
+
+        var agora = timeProvider.GetUtcNow().UtcDateTime;
+        var sessoesAtivas = await db.Sessoes
+            .Where(x => x.UsuarioId == usuario.Id && x.EncerradaEmUtc == null)
+            .ToListAsync(ct);
+        foreach (var sessao in sessoesAtivas)
+            sessao.EncerradaEmUtc = agora;
+
+        await db.SaveChangesAsync(ct);
+    }
+
     public async Task<PerfilUsuarioDto> SalvarPerfilAsync(PerfilRequest? request, CancellationToken ct)
     {
         var (usuarioAtualId, _) = await ExigirPermissaoAsync(ct);
@@ -333,6 +357,8 @@ public sealed record UsuarioRequest(
     Guid PerfilId,
     IReadOnlyList<Guid>? FiliaisIds,
     int Status = (int)StatusUsuario.Ativo);
+
+public sealed record RedefinirSenhaRequest(string Senha);
 
 public sealed record PerfilRequest(
     Guid? Id,

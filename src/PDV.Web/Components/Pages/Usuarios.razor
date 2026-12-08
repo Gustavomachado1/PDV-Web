@@ -60,7 +60,13 @@ else
                         </InputSelect>
                     </div>
                     <button class="btn btn-primary me-2" disabled="@_salvando">@(_salvando ? "Salvando..." : "Salvar usuário")</button>
-                    @if (_form.Id is not null) { <button type="button" class="btn btn-outline-secondary" @onclick="Novo">Cancelar edição</button> }
+                    @if (_form.Id is not null)
+                    {
+                        <button type="button" class="btn btn-outline-warning me-2"
+                                disabled="@(_salvando || string.IsNullOrWhiteSpace(_form.Senha))"
+                                @onclick="RedefinirSenhaAsync">Redefinir senha</button>
+                        <button type="button" class="btn btn-outline-secondary" @onclick="Novo">Cancelar edição</button>
+                    }
                 </EditForm>
             </div></section>
         </div>
@@ -187,6 +193,26 @@ else
             Novo();
             _aviso = "Cadastro de usuário salvo.";
             await BuscarAsync();
+        }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = e.Message;
+        }
+        finally { _salvando = false; }
+    }
+
+    private async Task RedefinirSenhaAsync()
+    {
+        if (_form.Id is not Guid usuarioId)
+            return;
+
+        _salvando = true;
+        _erro = _aviso = null;
+        try
+        {
+            await Api.RedefinirSenhaUsuarioAsync(usuarioId, _form.Senha ?? "");
+            _form.Senha = null;
+            _aviso = "Senha redefinida. As sessões antigas do usuário foram encerradas.";
         }
         catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
         {

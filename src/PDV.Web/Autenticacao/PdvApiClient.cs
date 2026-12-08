@@ -64,6 +64,12 @@ public sealed class PdvApiClient(
     public Task<UsuarioDto> SalvarUsuarioAsync(UsuarioRequest usuario, CancellationToken ct = default)
         => SendAsync<UsuarioDto>(usuario.Id is null ? HttpMethod.Post : HttpMethod.Put,
             usuario.Id is Guid id ? $"api/usuarios/{id}" : "api/usuarios", usuario, ct);
+    public async Task RedefinirSenhaUsuarioAsync(Guid usuarioId, string senha, CancellationToken ct = default)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"api/usuarios/{usuarioId}/senha")
+            { Content = JsonContent.Create(new RedefinirSenhaRequest(senha)) };
+        await EnviarSemConteudoAsync(request, ct);
+    }
     public Task<PerfilUsuarioDto> SalvarPerfilAsync(PerfilRequest perfil, CancellationToken ct = default)
         => SendAsync<PerfilUsuarioDto>(perfil.Id is null ? HttpMethod.Post : HttpMethod.Put,
             perfil.Id is Guid id ? $"api/usuarios/perfis/{id}" : "api/usuarios/perfis", perfil, ct);
@@ -125,6 +131,27 @@ public sealed class PdvApiClient(
         }
     }
 
+    private async Task EnviarSemConteudoAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        var state = await estadoAutenticacao.GetAuthenticationStateAsync();
+        var token = state.User.FindFirst("api_access_token")?.Value;
+        if (string.IsNullOrWhiteSpace(token))
+            throw new UnauthorizedAccessException("A sessão da API não está disponível. Entre novamente.");
+
+        using (request)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await clientes.CreateClient("PdvApi").SendAsync(request, ct);
+            if (response.IsSuccessStatusCode)
+                return;
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                throw new UnauthorizedAccessException("Seu usuário não tem autorização para esta operação.");
+            if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict or HttpStatusCode.NotFound)
+                throw new InvalidOperationException(MensagemErroHttp.Para(response.StatusCode));
+            throw new HttpRequestException(MensagemErroHttp.Para(response.StatusCode), null, response.StatusCode);
+        }
+    }
+
     public sealed record OperacaoDto(
         Guid OperacaoId, Guid CaixaId, string CaixaCodigo, string CaixaNome,
         Guid FilialId, string FilialCodigo, string FilialNome, DateTime AbertoEmUtc, bool PodeCancelar = false);
@@ -155,6 +182,7 @@ public sealed class PdvApiClient(
         Guid? Id, string Nome, string Login, string? Email, string? Senha,
         Guid PerfilId, IReadOnlyList<Guid> FiliaisIds, int Status = 1);
     public sealed record PerfilRequest(Guid? Id, string Nome, int Tipo, IReadOnlyList<Guid> PermissoesIds);
+    public sealed record RedefinirSenhaRequest(string Senha);
     public sealed record UsuarioDto(
         Guid Id, string Nome, string Login, string? Email, int Status, Guid PerfilId,
         string PerfilNome, int TipoPerfil, IReadOnlyList<FilialUsuarioDto> Filiais);
