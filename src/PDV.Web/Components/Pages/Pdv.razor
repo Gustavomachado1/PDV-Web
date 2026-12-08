@@ -22,6 +22,7 @@
 
 <h1>Frente de caixa</h1>
 <p class="text-muted">Pesquise produtos na filial do caixa aberto pelo seu usuário.</p>
+<PDV.Web.Client.Components.PdvConnectionStatus />
 
 @if (!string.IsNullOrWhiteSpace(_erro))
 {
@@ -51,6 +52,20 @@ else
 
     @if (_caixaId is Guid)
     {
+        <section class="card mb-4 border-info">
+            <div class="card-body">
+                <h2 class="h5">Catálogo para uso offline</h2>
+                <p class="mb-2">Salve neste navegador os produtos, preços e estoque da filial. O catálogo expira em 8 horas; vendas offline ainda não estão habilitadas.</p>
+                <button class="btn btn-outline-primary" @onclick="PrepararCatalogoOfflineAsync" disabled="@_preparandoCatalogo">
+                    @(_preparandoCatalogo ? "Salvando catálogo..." : "Preparar catálogo offline")
+                </button>
+                @if (!string.IsNullOrWhiteSpace(_catalogoOfflineStatus))
+                {
+                    <p class="small text-muted mt-2 mb-0" role="status">@_catalogoOfflineStatus</p>
+                }
+            </div>
+        </section>
+
         <section class="card mb-4">
             <div class="card-body">
                 <h2 class="h5">Carrinho</h2>
@@ -396,6 +411,9 @@ else
     private bool PodeCancelar => _operacoes.FirstOrDefault(x => x.CaixaId == _caixaId)?.PodeCancelar == true;
     private bool _finalizando;
     private bool _pagamentoAlterado;
+    private bool _preparandoCatalogo;
+    private bool _catalogoStatusCarregado;
+    private string? _catalogoOfflineStatus;
     private PdvApiClient.FinalizacaoDto? _comprovante;
     private readonly List<PagamentoEditavel> _pagamentos = [new() { Forma = 1, Valor = 0m }];
     private string? _erro;
@@ -442,8 +460,131 @@ else
         _produtos = [];
         _pesquisou = false;
         _erro = null;
-        return _caixaId is Guid caixaId ? CarregarDadosCaixaAsync(caixaId) : Task.CompletedTask;
+        _catalogoStatusCarregado = false;
+        return SelecionarCaixaEAtualizarCacheAsync();
     }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_catalogoStatusCarregado || _caixaId is not Guid)
+            return;
+
+        _catalogoStatusCarregado = true;
+        await AtualizarStatusCatalogoOfflineAsync();
+        StateHasChanged();
+    }
+
+    private async Task SelecionarCaixaEAtualizarCacheAsync()
+    {
+        if (_caixaId is not Guid caixaId)
+        {
+            _catalogoOfflineStatus = null;
+            return;
+        }
+
+        await CarregarDadosCaixaAsync(caixaId);
+        _catalogoStatusCarregado = true;
+        await AtualizarStatusCatalogoOfflineAsync();
+    }
+
+    private async Task AtualizarStatusCatalogoOfflineAsync()
+    {
+        var operacao = _operacoes.FirstOrDefault(x => x.CaixaId == _caixaId);
+        if (operacao is null)
+        {
+            _catalogoOfflineStatus = null;
+            return;
+        }
+
+        IJSObjectReference? modulo = null;
+        try
+        {
+            modulo = await JS.InvokeAsync<IJSObjectReference>("import", "./js/offlineCatalogStore.js");
+            var metadados = await modulo.InvokeAsync<CatalogoOfflineMetadados?>(
+                "obterMetadados", EscopoCatalogo(operacao));
+            _catalogoOfflineStatus = metadados is null
+                ? "Nenhum catálogo foi salvo neste navegador para este caixa."
+                : metadados.ExpiraEmUtc <= DateTime.UtcNow
+                    ? $"O catálogo salvo expirou em {metadados.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}. Prepare um novo antes de desconectar."
+                    : $"Catálogo salvo com {metadados.QuantidadeProdutos} produto(s), válido até {metadados.ExpiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}.";
+        }
+        catch (JSException ex)
+        {
+            _erro = $"Não foi possível consultar o catálogo offline salvo: {ex.Message}";
+        }
+        finally
+        {
+            if (modulo is not null)
+                await modulo.DisposeAsync();
+        }
+    }
+
+    private async Task PrepararCatalogoOfflineAsync()
+    {
+        if (_caixaId is not Guid caixaId)
+            return;
+
+        var operacao = _operacoes.FirstOrDefault(x => x.CaixaId == caixaId);
+        if (operacao is null)
+        {
+            _erro = "Não foi possível identificar a filial do caixa selecionado.";
+            return;
+        }
+
+        _erro = null;
+        _preparandoCatalogo = true;
+        var escopo = EscopoCatalogo(operacao);
+        var snapshotId = Guid.NewGuid().ToString("N");
+        IJSObjectReference? modulo = null;
+        try
+        {
+            modulo = await JS.InvokeAsync<IJSObjectReference>("import", "./js/offlineCatalogStore.js");
+            await modulo.InvokeVoidAsync("iniciarSnapshot", escopo, snapshotId);
+
+            var pagina = 1;
+            var total = 0;
+            while (true)
+            {
+                var resposta = await ApiPdv.ObterCatalogoOfflinePaginaAsync(caixaId, pagina);
+                await modulo.InvokeVoidAsync("salvarPagina", escopo, snapshotId, resposta.Produtos);
+                total += resposta.Produtos.Count;
+                _catalogoOfflineStatus = $"Salvando catálogo: {total} produto(s)...";
+                StateHasChanged();
+
+                if (!resposta.TemMais)
+                    break;
+
+                pagina++;
+            }
+
+            var salvoEmUtc = DateTime.UtcNow;
+            var expiraEmUtc = salvoEmUtc.AddHours(8);
+            await modulo.InvokeVoidAsync("concluirSnapshot", escopo, snapshotId, new
+            {
+                filialId = operacao.FilialId,
+                caixaId,
+                salvoEmUtc,
+                expiraEmUtc,
+                quantidadeProdutos = total
+            });
+            _catalogoOfflineStatus = $"Catálogo salvo com {total} produto(s), válido até {expiraEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)}.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException or JSException or OperationCanceledException)
+        {
+            _erro = $"Não foi possível preparar o catálogo offline: {ex.Message}";
+        }
+        finally
+        {
+            if (modulo is not null)
+                await modulo.DisposeAsync();
+            _preparandoCatalogo = false;
+        }
+    }
+
+    private static string EscopoCatalogo(PdvApiClient.OperacaoDto operacao)
+        => $"filial:{operacao.FilialId}:caixa:{operacao.CaixaId}";
+
+    private sealed record CatalogoOfflineMetadados(DateTime ExpiraEmUtc, int QuantidadeProdutos);
 
     private async Task ProtegerNavegacaoInternaAsync(LocationChangingContext contexto)
     {

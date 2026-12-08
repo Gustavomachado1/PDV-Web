@@ -1,0 +1,425 @@
+const DATABASE_NAME = "pdv-offline";
+const DATABASE_VERSION = 2;
+const METADATA_STORE = "catalogMetadata";
+const PRODUCTS_STORE = "catalogProducts";
+const PENDING_SALES_STORE = "pendingSales";
+const SYNCED_SALES_STORE = "syncedSales";
+
+function openDatabase() {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
+        request.onupgradeneeded = () => {
+            const database = request.result;
+            if (!database.objectStoreNames.contains(METADATA_STORE))
+                database.createObjectStore(METADATA_STORE, { keyPath: "scope" });
+            if (!database.objectStoreNames.contains(PRODUCTS_STORE)) {
+                const products = database.createObjectStore(PRODUCTS_STORE, { keyPath: "key" });
+                products.createIndex("scope", "scope");
+                products.createIndex("scopeSnapshot", ["scope", "snapshotId"]);
+            }
+            if (!database.objectStoreNames.contains(PENDING_SALES_STORE)) {
+                const pendingSales = database.createObjectStore(PENDING_SALES_STORE, { keyPath: "id" });
+                pendingSales.createIndex("scope", "scope");
+            }
+            if (!database.objectStoreNames.contains(SYNCED_SALES_STORE)) {
+                const syncedSales = database.createObjectStore(SYNCED_SALES_STORE, { keyPath: "id" });
+                syncedSales.createIndex("scope", "scope");
+            }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+        request.onblocked = () => reject(new Error("O armazenamento do catálogo está bloqueado por outra aba."));
+    });
+}
+
+function guidString(value) {
+    if (typeof value !== "string" ||
+        !/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i.test(value))
+        return false;
+    return /[1-9a-f]/i.test(value.replaceAll("-", ""));
+}
+
+function normalizePendingSale(sale) {
+    if (!sale || typeof sale !== "object" || Array.isArray(sale))
+        throw new TypeError("A venda offline precisa ser um objeto.");
+
+    const allowedFields = new Set([
+        "id", "scope", "snapshotId", "empresaId", "filialId", "caixaId", "operacaoId", "operadorId",
+        "criadaEmUtc", "itens", "pagamentos", "total"
+    ]);
+    if (Object.keys(sale).some(field => !allowedFields.has(field)))
+        throw new TypeError("A venda offline contém campos não permitidos.");
+    if (!guidString(sale.id) || !guidString(sale.snapshotId) ||
+        !guidString(sale.empresaId) || !guidString(sale.filialId) ||
+        !guidString(sale.caixaId) || !guidString(sale.operacaoId) ||
+        !guidString(sale.operadorId) || typeof sale.scope !== "string" || !sale.scope ||
+        typeof sale.criadaEmUtc !== "string" || !Number.isFinite(Date.parse(sale.criadaEmUtc)))
+        throw new TypeError("Os identificadores ou a data da venda offline são inválidos.");
+    if (!Array.isArray(sale.itens) || sale.itens.length === 0 ||
+        !Array.isArray(sale.pagamentos) || sale.pagamentos.length === 0 ||
+        !Number.isFinite(sale.total) || sale.total <= 0)
+        throw new TypeError("A venda offline precisa conter itens, pagamentos e total válidos.");
+
+    const itens = sale.itens.map(item => {
+        if (!item || !guidString(item.produtoId) ||
+            typeof item.descricao !== "string" || item.descricao.length > 200 ||
+            typeof item.unidadeMedida !== "string" || item.unidadeMedida.length > 30 ||
+            typeof item.pesavel !== "boolean" ||
+            !Number.isInteger(item.precisaoQuantidade) ||
+            item.precisaoQuantidade < 0 || item.precisaoQuantidade > 6 ||
+            typeof item.cortesia !== "boolean" ||
+            !Number.isFinite(item.quantidade) || item.quantidade <= 0 ||
+            !Number.isFinite(item.precoUnitario) || item.precoUnitario < 0 ||
+            !Number.isFinite(item.subtotal) || item.subtotal < 0)
+            throw new TypeError("A venda offline contém um item inválido.");
+        const quantidadeValida = item.pesavel
+            ? Math.abs(Math.round(item.quantidade * 10 ** item.precisaoQuantidade) /
+                10 ** item.precisaoQuantidade - item.quantidade) < 0.00000001
+            : Number.isInteger(item.quantidade);
+        const subtotalCalculado = Math.round(item.quantidade * item.precoUnitario * 100) / 100;
+        if (!quantidadeValida ||
+            Math.round(subtotalCalculado * 100) !== Math.round(item.subtotal * 100))
+            throw new TypeError("A quantidade ou o subtotal do item offline é inválido.");
+        return {
+            produtoId: item.produtoId,
+            descricao: item.descricao,
+            unidadeMedida: item.unidadeMedida,
+            pesavel: item.pesavel,
+            precisaoQuantidade: item.precisaoQuantidade,
+            cortesia: item.cortesia,
+            quantidade: item.quantidade,
+            precoUnitario: item.precoUnitario,
+            subtotal: item.subtotal
+        };
+    });
+
+    const formasPagamento = new Set();
+    const pagamentos = sale.pagamentos.map(pagamento => {
+        if (!pagamento || ![1, 3, 4].includes(pagamento.forma) ||
+            !Number.isFinite(pagamento.valor) || pagamento.valor <= 0 ||
+            (pagamento.valorRecebido !== null &&
+                (!Number.isFinite(pagamento.valorRecebido) || pagamento.valorRecebido < pagamento.valor ||
+                    (pagamento.forma !== 1 && pagamento.valorRecebido !== pagamento.valor))) ||
+            formasPagamento.has(pagamento.forma))
+            throw new TypeError("A venda offline contém uma forma de pagamento não permitida ou inválida.");
+        formasPagamento.add(pagamento.forma);
+        return {
+            forma: pagamento.forma,
+            valor: pagamento.valor,
+            valorRecebido: pagamento.valorRecebido
+        };
+    });
+
+    const totalItens = itens.reduce((total, item) => total + item.subtotal, 0);
+    const totalPagamentos = pagamentos.reduce((total, pagamento) => total + pagamento.valor, 0);
+    if (Math.round(totalItens * 100) !== Math.round(sale.total * 100) ||
+        Math.round(totalPagamentos * 100) !== Math.round(sale.total * 100))
+        throw new TypeError("O total da venda offline não confere com itens e pagamentos.");
+
+    return {
+        id: sale.id,
+        scope: sale.scope,
+        snapshotId: sale.snapshotId,
+        empresaId: sale.empresaId,
+        filialId: sale.filialId,
+        caixaId: sale.caixaId,
+        operacaoId: sale.operacaoId,
+        operadorId: sale.operadorId,
+        criadaEmUtc: sale.criadaEmUtc,
+        itens,
+        pagamentos,
+        total: sale.total
+    };
+}
+
+function salePayload(sale) {
+    return {
+        id: sale.id,
+        scope: sale.scope,
+        snapshotId: sale.snapshotId,
+        empresaId: sale.empresaId,
+        filialId: sale.filialId,
+        caixaId: sale.caixaId,
+        operacaoId: sale.operacaoId,
+        operadorId: sale.operadorId,
+        criadaEmUtc: sale.criadaEmUtc,
+        itens: sale.itens,
+        pagamentos: sale.pagamentos,
+        total: sale.total
+    };
+}
+
+function sameSale(left, right) {
+    return JSON.stringify(normalizePendingSale(salePayload(left))) === JSON.stringify(right);
+}
+
+export async function enfileirarVenda(sale) {
+    const normalized = normalizePendingSale(sale);
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction([PENDING_SALES_STORE, SYNCED_SALES_STORE], "readwrite");
+        const complete = transactionComplete(transaction);
+        const pendingStore = transaction.objectStore(PENDING_SALES_STORE);
+        const syncedStore = transaction.objectStore(SYNCED_SALES_STORE);
+        const existing = pendingStore.get(normalized.id);
+        let inserted = false;
+        let conflict;
+        existing.onsuccess = () => {
+            if (existing.result) {
+                if (!sameSale(existing.result, normalized)) {
+                    conflict = new Error("O identificador da venda offline já está associado a outros dados.");
+                    transaction.abort();
+                }
+                return;
+            }
+            const synced = syncedStore.get(normalized.id);
+            synced.onsuccess = () => {
+                if (synced.result) {
+                    if (!sameSale(synced.result, normalized)) {
+                        conflict = new Error("O identificador da venda offline já foi sincronizado com outros dados.");
+                        transaction.abort();
+                    }
+                    return;
+                }
+                pendingStore.add(normalized);
+                inserted = true;
+            };
+        };
+        try {
+            await complete;
+        } catch (error) {
+            if (conflict)
+                throw conflict;
+            throw error;
+        }
+        return inserted;
+    } finally {
+        database.close();
+    }
+}
+
+export async function listarVendasPendentes(scope) {
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction(PENDING_SALES_STORE, "readonly");
+        const complete = transactionComplete(transaction);
+        const request = transaction.objectStore(PENDING_SALES_STORE).index("scope").getAll(scope);
+        const sales = await new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+        await complete;
+        return sales.sort((left, right) => left.criadaEmUtc.localeCompare(right.criadaEmUtc));
+    } finally {
+        database.close();
+    }
+}
+
+export async function confirmarVendaSincronizada(saleId, serverSaleId, syncedAtUtc) {
+    if (!guidString(saleId) || !guidString(serverSaleId) ||
+        typeof syncedAtUtc !== "string" || !Number.isFinite(Date.parse(syncedAtUtc)))
+        throw new TypeError("A confirmação da sincronização é inválida.");
+
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction([PENDING_SALES_STORE, SYNCED_SALES_STORE], "readwrite");
+        const complete = transactionComplete(transaction);
+        const pendingStore = transaction.objectStore(PENDING_SALES_STORE);
+        const syncedStore = transaction.objectStore(SYNCED_SALES_STORE);
+        const pending = pendingStore.get(saleId);
+        let conflict;
+        pending.onsuccess = () => {
+            if (!pending.result) {
+                const synced = syncedStore.get(saleId);
+                synced.onsuccess = () => {
+                    if (synced.result?.serverSaleId !== serverSaleId) {
+                        conflict = new Error("A venda pendente não foi encontrada para confirmação.");
+                        transaction.abort();
+                    }
+                };
+                return;
+            }
+            const synced = syncedStore.get(saleId);
+            synced.onsuccess = () => {
+                if (synced.result && synced.result.serverSaleId !== serverSaleId) {
+                    conflict = new Error("A venda offline já foi associada a outra venda no servidor.");
+                    transaction.abort();
+                    return;
+                }
+                syncedStore.put({ ...pending.result, serverSaleId, sincronizadaEmUtc: syncedAtUtc });
+                pendingStore.delete(saleId);
+            };
+        };
+        try {
+            await complete;
+        } catch (error) {
+            if (conflict)
+                throw conflict;
+            throw error;
+        }
+    } finally {
+        database.close();
+    }
+}
+
+export async function listarVendasSincronizadas(scope) {
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction(SYNCED_SALES_STORE, "readonly");
+        const complete = transactionComplete(transaction);
+        const request = transaction.objectStore(SYNCED_SALES_STORE).index("scope").getAll(scope);
+        const sales = await new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+        await complete;
+        return sales.sort((left, right) => left.sincronizadaEmUtc.localeCompare(right.sincronizadaEmUtc));
+    } finally {
+        database.close();
+    }
+}
+
+function transactionComplete(transaction) {
+    return new Promise((resolve, reject) => {
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error ?? new Error("A gravação do catálogo foi interrompida."));
+    });
+}
+
+function removeProductsExcept(products, scope, snapshotId) {
+    const request = products.index("scope").openCursor(IDBKeyRange.only(scope));
+    request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor)
+            return;
+        if (cursor.value.snapshotId !== snapshotId)
+            cursor.delete();
+        cursor.continue();
+    };
+}
+
+async function removeSnapshotIfCurrent(database, scope, snapshotId) {
+    const transaction = database.transaction([METADATA_STORE, PRODUCTS_STORE], "readwrite");
+    const complete = transactionComplete(transaction);
+    const metadataStore = transaction.objectStore(METADATA_STORE);
+    const request = metadataStore.get(scope);
+    request.onsuccess = () => {
+        if (request.result?.snapshotId !== snapshotId)
+            return;
+        metadataStore.delete(scope);
+        const range = IDBKeyRange.only([scope, snapshotId]);
+        const cursorRequest = transaction.objectStore(PRODUCTS_STORE)
+            .index("scopeSnapshot").openCursor(range);
+        cursorRequest.onsuccess = () => {
+            const cursor = cursorRequest.result;
+            if (!cursor)
+                return;
+            cursor.delete();
+            cursor.continue();
+        };
+    };
+    await complete;
+}
+
+export async function iniciarSnapshot(scope, snapshotId) {
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction([METADATA_STORE, PRODUCTS_STORE], "readwrite");
+        const metadata = transaction.objectStore(METADATA_STORE).get(scope);
+        metadata.onsuccess = () => {
+            const activeSnapshotId = metadata.result?.snapshotId;
+            const request = transaction.objectStore(PRODUCTS_STORE).index("scope").openCursor(IDBKeyRange.only(scope));
+            request.onsuccess = () => {
+                const cursor = request.result;
+                if (!cursor)
+                    return;
+                if (cursor.value.snapshotId !== activeSnapshotId)
+                    cursor.delete();
+                cursor.continue();
+            };
+        };
+        await transactionComplete(transaction);
+    } finally {
+        database.close();
+    }
+}
+
+export async function salvarPagina(scope, snapshotId, products) {
+    if (!Array.isArray(products))
+        throw new TypeError("A página do catálogo precisa ser uma lista.");
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction(PRODUCTS_STORE, "readwrite");
+        const store = transaction.objectStore(PRODUCTS_STORE);
+        for (const product of products) {
+            store.put({
+                key: `${scope}:${snapshotId}:${product.produtoId}`,
+                scope,
+                snapshotId,
+                produto: product
+            });
+        }
+        await transactionComplete(transaction);
+    } finally {
+        database.close();
+    }
+}
+
+export async function concluirSnapshot(scope, snapshotId, metadata) {
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction([METADATA_STORE, PRODUCTS_STORE], "readwrite");
+        const metadataStore = transaction.objectStore(METADATA_STORE);
+        const productsStore = transaction.objectStore(PRODUCTS_STORE);
+        metadataStore.put({ ...metadata, scope, snapshotId });
+        removeProductsExcept(productsStore, scope, snapshotId);
+        await transactionComplete(transaction);
+    } finally {
+        database.close();
+    }
+}
+
+export async function obterMetadados(scope) {
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction(METADATA_STORE, "readonly");
+        const complete = transactionComplete(transaction);
+        const request = transaction.objectStore(METADATA_STORE).get(scope);
+        const result = await new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result ?? null);
+            request.onerror = () => reject(request.error);
+        });
+        await complete;
+        return result;
+    } finally {
+        database.close();
+    }
+}
+
+export async function obterSnapshot(scope) {
+    const metadata = await obterMetadados(scope);
+    if (!metadata)
+        return null;
+
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction(PRODUCTS_STORE, "readonly");
+        const complete = transactionComplete(transaction);
+        const range = IDBKeyRange.bound([scope, metadata.snapshotId], [scope, metadata.snapshotId]);
+        const request = transaction.objectStore(PRODUCTS_STORE).index("scopeSnapshot").getAll(range);
+        const products = await new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result.map(row => row.produto));
+            request.onerror = () => reject(request.error);
+        });
+        await complete;
+        const expiry = Date.parse(metadata.expiraEmUtc);
+        if (!Number.isFinite(expiry) || expiry <= Date.now()) {
+            await removeSnapshotIfCurrent(database, scope, metadata.snapshotId);
+            return null;
+        }
+        return { ...metadata, produtos: products };
+    } finally {
+        database.close();
+    }
+}

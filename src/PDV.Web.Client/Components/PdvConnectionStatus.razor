@@ -1,0 +1,56 @@
+@using Microsoft.AspNetCore.Components.Web
+@rendermode @(new InteractiveWebAssemblyRenderMode(prerender: false))
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@if (_inicializado)
+{
+    @if (_online)
+    {
+        <p class="small text-success" role="status">Conexão ativa.</p>
+    }
+    else
+    {
+        <div class="alert alert-warning" role="alert">
+            Sem conexão com o servidor. Vendas offline ainda não estão disponíveis; reconecte antes de finalizar a venda.
+        </div>
+    }
+}
+
+@code {
+    private IJSObjectReference? _modulo;
+    private DotNetObjectReference<PdvConnectionStatus>? _referencia;
+    private bool _inicializado;
+    private bool _online;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        _modulo = await JS.InvokeAsync<IJSObjectReference>("import", "./js/pdvConnectionStatus.js");
+        _referencia = DotNetObjectReference.Create(this);
+        _online = await _modulo.InvokeAsync<bool>("observarConexao", _referencia);
+        _inicializado = true;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public Task AtualizarConexao(bool online)
+        => InvokeAsync(() =>
+        {
+            _online = online;
+            StateHasChanged();
+        });
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_modulo is not null)
+        {
+            await _modulo.InvokeVoidAsync("pararObservacao");
+            await _modulo.DisposeAsync();
+        }
+
+        _referencia?.Dispose();
+    }
+}

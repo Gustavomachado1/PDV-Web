@@ -195,6 +195,64 @@ public sealed class PdvService(
         }).ToArray();
     }
 
+    public async Task<CatalogoOfflinePaginaPdvDto> ObterCatalogoOfflinePaginaAsync(
+        Guid caixaId, int pagina, int tamanho, CancellationToken ct)
+    {
+        if (pagina is < 1 or > 10000)
+            throw PdvException.Validacao("A página do catálogo deve estar entre 1 e 10.000.", "pagina");
+        if (tamanho is < 1 or > 50)
+            throw PdvException.Validacao("O tamanho da página deve estar entre 1 e 50 produtos.", "tamanho");
+
+        var (_, operacao) = await ObterOperacaoAsync(caixaId, ct);
+        var produtos = await db.Produtos.AsNoTracking()
+            .Where(x => x.Status == StatusProduto.Ativo && !x.UsoInterno)
+            .OrderBy(x => x.Descricao)
+            .ThenBy(x => x.Id)
+            .Skip((pagina - 1) * tamanho)
+            .Take(tamanho + 1)
+            .Select(x => new
+            {
+                x.Id,
+                x.Descricao,
+                x.UnidadeMedida,
+                x.Pesavel,
+                x.PrecisaoQuantidade,
+                x.Cortesia
+            })
+            .ToListAsync(ct);
+
+        var temMais = produtos.Count > tamanho;
+        if (temMais)
+            produtos.RemoveAt(produtos.Count - 1);
+
+        var ids = produtos.Select(x => x.Id).ToArray();
+        var precos = await db.CondicoesComerciaisProdutos.AsNoTracking()
+            .Where(x => x.FilialId == operacao.FilialId && ids.Contains(x.ProdutoId))
+            .ToDictionaryAsync(x => x.ProdutoId, ct);
+        var saldos = await db.SaldosEstoque.AsNoTracking()
+            .Where(x => x.FilialId == operacao.FilialId && ids.Contains(x.ProdutoId))
+            .ToDictionaryAsync(x => x.ProdutoId, ct);
+
+        var itens = produtos.Select(produto =>
+        {
+            precos.TryGetValue(produto.Id, out var condicao);
+            saldos.TryGetValue(produto.Id, out var saldo);
+            return new ProdutoConsultaPdvDto(
+                produto.Id,
+                produto.Descricao,
+                produto.UnidadeMedida,
+                produto.Pesavel,
+                produto.PrecisaoQuantidade,
+                produto.Cortesia,
+                condicao?.PrecoVenda,
+                saldo is not null,
+                saldo?.Quantidade ?? 0,
+                saldo?.Disponivel ?? false);
+        }).ToArray();
+
+        return new CatalogoOfflinePaginaPdvDto(itens, pagina, temMais, DateTime.UtcNow);
+    }
+
     public async Task<CarrinhoPdvDto> ObterCarrinhoAsync(Guid caixaId, CancellationToken ct)
     {
         var (usuarioId, operacao) = await ObterOperacaoAsync(caixaId, ct);
@@ -846,6 +904,8 @@ public sealed record ProdutoConsultaPdvDto(
     Guid ProdutoId, string Descricao, string UnidadeMedida,
     bool Pesavel, int PrecisaoQuantidade, bool Cortesia,
     decimal? PrecoVenda, bool EstoqueConfigurado, decimal QuantidadeEstoque, bool Disponivel);
+public sealed record CatalogoOfflinePaginaPdvDto(
+    IReadOnlyList<ProdutoConsultaPdvDto> Produtos, int Pagina, bool TemMais, DateTime GeradoEmUtc);
 public sealed record AdicionarItemPdvRequest(Guid ProdutoId, decimal Quantidade = 1m);
 public sealed record AtualizarQuantidadePdvRequest(decimal Quantidade);
 public sealed record CarrinhoPdvDto(Guid? VendaId, IReadOnlyList<ItemCarrinhoPdvDto> Itens, decimal Total);

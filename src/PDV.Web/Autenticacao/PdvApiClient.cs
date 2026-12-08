@@ -17,6 +17,11 @@ public sealed class PdvApiClient(
         => GetAsync<IReadOnlyList<ProdutoDto>>(
             $"api/pdv/caixas/{caixaId}/produtos?busca={Uri.EscapeDataString(busca)}", ct);
 
+    public Task<CatalogoOfflinePaginaDto> ObterCatalogoOfflinePaginaAsync(
+        Guid caixaId, int pagina, CancellationToken ct = default)
+        => GetAsync<CatalogoOfflinePaginaDto>(
+            $"api/pdv/caixas/{caixaId}/catalogo-offline?pagina={pagina}&tamanho=50", ct);
+
     public Task<CarrinhoDto> ObterCarrinhoAsync(Guid caixaId, CancellationToken ct = default)
         => GetAsync<CarrinhoDto>($"api/pdv/caixas/{caixaId}/carrinho", ct);
 
@@ -178,6 +183,8 @@ public sealed class PdvApiClient(
         Guid ProdutoId, string Descricao, string UnidadeMedida,
         bool Pesavel, int PrecisaoQuantidade, bool Cortesia,
         decimal? PrecoVenda, bool EstoqueConfigurado, decimal QuantidadeEstoque, bool Disponivel);
+    public sealed record CatalogoOfflinePaginaDto(
+        IReadOnlyList<ProdutoDto> Produtos, int Pagina, bool TemMais, DateTime GeradoEmUtc);
     public sealed record AdicionarItemRequest(Guid ProdutoId, decimal Quantidade = 1m);
     public sealed record AtualizarQuantidadeRequest(decimal Quantidade);
     public sealed record RemoverItemRequest(

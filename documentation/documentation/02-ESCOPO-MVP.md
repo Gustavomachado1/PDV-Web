@@ -187,7 +187,17 @@ Os limites de operação offline deverão ser configuráveis, considerando:
 - Quantidade máxima de vendas realizadas offline.
 - Valor acumulado máximo das vendas offline.
 
-O sistema deverá apresentar avisos conforme a aproximação dos limites configurados, permitindo autorização de usuário com a permissão específica quando prevista pela regra aplicável e aplicando bloqueios graduais conforme a política definida.
+Valores iniciais padrão aprovados para o MVP, configuráveis por empresa:
+
+- Até 8 horas sem conexão.
+- Até 20 vendas offline por caixa.
+- Até R$ 2.000,00 em vendas offline por caixa.
+
+O caixa offline será executado por uma PWA no navegador, com os dados operacionais necessários persistidos localmente e sincronizados com o servidor central após o retorno da conexão. Durante a operação offline, serão permitidos pagamentos em dinheiro e pagamentos com cartão autorizados por terminal independente, com registro manual no PDV.
+
+O sistema deverá apresentar avisos conforme a aproximação dos limites. Ao atingir um limite, uma exceção poderá ser autorizada por gerente cuja permissão tenha sido sincronizada antes da perda de conexão. Essa autorização em cache poderá ser considerada válida por até 8 horas, deverá ser registrada localmente para auditoria e sincronizada posteriormente; revogações feitas no servidor durante a desconexão só poderão ser conhecidas após o retorno da conexão. A autorização não poderá comprometer a integridade nem a persistência da venda.
+
+Na sincronização, a venda deverá preservar o preço aceito no caixa offline e registrar divergências em relação ao preço vigente para auditoria. Se o estoque estiver insuficiente, a saída da venda offline deverá ser registrada mesmo que gere saldo negativo, com sinalização para auditoria e regularização.
 
 **Proteção e recuperação do armazenamento local**
 

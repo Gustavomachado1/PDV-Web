@@ -1,0 +1,17 @@
+{
+  "name": "PDV Web - Frente de Caixa",
+  "short_name": "PDV",
+  "start_url": "/pdv",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8f9fa",
+  "theme_color": "#0d6efd",
+  "icons": [
+    {
+      "src": "/pdv-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

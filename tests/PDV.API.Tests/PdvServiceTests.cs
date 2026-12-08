@@ -58,6 +58,47 @@ public class PdvServiceTests
     }
 
     [Fact]
+    public async Task CatalogoOfflineRetornaPaginasComPrecoEEstoqueDaFilialAberta()
+    {
+        await using var contexto = await CriarContextoAsync(comCaixaAberto: true);
+        var primeiro = await CriarProdutoAsync(contexto.Db, StatusProduto.Ativo, "7890000000001");
+        primeiro.Descricao = "Arroz";
+        var segundo = await CriarProdutoAsync(contexto.Db, StatusProduto.Ativo, "7890000000002");
+        segundo.Descricao = "Feijão";
+        contexto.Db.CondicoesComerciaisProdutos.Add(new CondicaoComercialProduto
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            ProdutoId = primeiro.Id,
+            PrecoVenda = 8.75m
+        });
+        contexto.Db.SaldosEstoque.Add(new SaldoEstoque
+        {
+            EmpresaId = contexto.Empresa.Id,
+            FilialId = contexto.Filial.Id,
+            ProdutoId = primeiro.Id,
+            Quantidade = 12,
+            Disponivel = true
+        });
+        await contexto.Db.SaveChangesAsync();
+
+        var paginaUm = await contexto.Pdv.ObterCatalogoOfflinePaginaAsync(
+            contexto.Caixa.Id, 1, 1, CancellationToken.None);
+        var paginaDois = await contexto.Pdv.ObterCatalogoOfflinePaginaAsync(
+            contexto.Caixa.Id, 2, 1, CancellationToken.None);
+
+        var produtoPaginaUm = Assert.Single(paginaUm.Produtos);
+        Assert.Equal(primeiro.Id, produtoPaginaUm.ProdutoId);
+        Assert.Equal(8.75m, produtoPaginaUm.PrecoVenda);
+        Assert.True(produtoPaginaUm.EstoqueConfigurado);
+        Assert.Equal(12, produtoPaginaUm.QuantidadeEstoque);
+        Assert.True(paginaUm.TemMais);
+        Assert.Equal(2, paginaDois.Pagina);
+        Assert.False(paginaDois.TemMais);
+        Assert.Equal(segundo.Id, Assert.Single(paginaDois.Produtos).ProdutoId);
+    }
+
+    [Fact]
     public async Task FinalizaVendaComDinheiroBaixaEstoqueERegistraPagamento()
     {
         await using var contexto = await CriarContextoAsync(comCaixaAberto: true);

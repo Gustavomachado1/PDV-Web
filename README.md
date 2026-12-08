@@ -45,7 +45,7 @@ O desenvolvimento seguirá o escopo aprovado para o MVP, mantendo funcionalidade
 | GitHub Copilot | Assistência ao desenvolvimento |
 | ChatGPT | Apoio à arquitetura, requisitos, documentação e revisão |
 
-A tecnologia da interface da frente de caixa ainda será reavaliada considerando os requisitos de operação offline.
+A frente de caixa offline usará uma PWA no navegador. O shell instalável e o aviso de conexão estão implementados; vendas offline ainda dependem da adaptação do PDV para execução e persistência locais.
 
 ## 3. Arquitetura da solução
 
@@ -153,6 +153,7 @@ Mesmo com o desenvolvimento inicial concentrado na versão web, a arquitetura j�
 - Campos de ocorrência e recebimento na auditoria.
 - Preparação para sincronização segura.
 - Proteção contra duplicidade de operações, a implementar nos fluxos de negócio.
+- Arquitetura aprovada para operação offline: PWA no navegador, com implementação local e sincronização ainda pendentes.
 
 ### Integridade dos dados
 
@@ -187,7 +188,7 @@ O provisionamento inicial de empresa, filial, conta Administrador, perfis, permi
 
 ### Migrações e catálogo padrão
 
-As migrations mais recentes incluem fechamento/movimentações de caixa, pagamentos, conclusão e cancelamento de venda, estorno, clientes, devoluções e vales-troca. Conforme confirmado pelo responsável, o banco local `PdvWeb` recebeu `ClientesBasicos` e `DevolucoesParciais`; `CatalogoMotivosDevolucao` e `PoliticaDevolucaoConfiguravel` já foram aplicadas localmente. A nova migration `ValesTroca` ainda não foi aplicada. Antes de atualizar o banco, faça backup e confirme que a connection string aponta para o ambiente correto. Gere e revise o SQL idempotente:
+As migrations mais recentes incluem fechamento/movimentações de caixa, pagamentos, conclusão e cancelamento de venda, estorno, clientes, devoluções e vales-troca. Conforme confirmado pelo responsável, o banco local `PdvWeb` recebeu `ClientesBasicos`, `DevolucoesParciais`, `CatalogoMotivosDevolucao`, `PoliticaDevolucaoConfiguravel` e `ValesTroca`. Antes de atualizar o banco, faça backup e confirme que a connection string aponta para o ambiente correto. Gere e revise o SQL idempotente:
 
 ```powershell
 dotnet ef migrations script --idempotent --project src\PDV.Infrastructure\PDV.Infrastructure.csproj --startup-project src\PDV.API\PDV.API.csproj --output pdv-migrations.sql
@@ -219,7 +220,7 @@ O armazenamento de tickets de autenticação da interface web é mantido em mem�
 | 2 | Produtos, cadastros e estoque | Parcialmente implementada; catálogo, estoque, inventário, condições comerciais por filial e consulta de produtos no PDV disponíveis |
 | 3 | Gestão de caixa e relatórios | Caixa, movimentações, fechamento, histórico e relatórios básicos implementados |
 | 4 | Clientes, devoluções e créditos | Cadastro/histórico, devoluções parciais, créditos e fluxo base de vales-troca implementados; controles adicionais do escopo ainda pendentes |
-| 5 | Operação offline | Planejada |
+| 5 | Operação offline | Shell PWA, snapshot local do catálogo e base persistente de fila implementados; experiência de venda offline e sincronização idempotente pendentes. Limites e conciliação de divergências definidos no Escopo do MVP |
 | 6 | Recursos complementares, IA, assinaturas e notificações | Planejada |
 
 A implementação seguirá a sequência estabelecida no documento oficial de Escopo do MVP.
@@ -230,7 +231,7 @@ A implementação seguirá a sequência estabelecida no documento oficial de Esc
 2. Completar os controles de vales-troca previstos no escopo, incluindo abrangência configurável por filial/rede, consulta por cliente e limite de tentativas.
 3. Implementar os itens restantes de produtos e caixa, como preparação fiscal, promoções, transferências entre caixas, troca de operador e fechamento às cegas.
 4. Restringir UPDATE e DELETE na tabela de auditoria também por meio das permissões do banco de dados.
-5. Definir os limites técnicos da operação offline, a sincronização e o armazenamento local do PDV.
+5. Integrar a fila local ao PDV e implementar bootstrap offline e sincronização idempotente; os limites e a conciliação de divergências estão definidos no Escopo do MVP.
 
 ## 9. Documentação oficial
 
