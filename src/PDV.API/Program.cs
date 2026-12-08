@@ -24,6 +24,7 @@ builder.Services.AddScoped<CaixaService>();
 builder.Services.AddScoped<RelatorioService>();
 builder.Services.AddScoped<PdvService>();
 builder.Services.AddScoped<ClienteService>();
+builder.Services.AddScoped<UsuarioService>();
 builder.Services.AddScoped<DevolucaoService>();
 builder.Services.AddScoped<ProvisionamentoInicialService>();
 builder.Services.AddScoped<ProvisionamentoAssinaturaLocalService>();
@@ -160,6 +161,7 @@ app.MapComercialEndpoints();
 app.MapCaixaEndpoints();
 app.MapPdvEndpoints();
 app.MapClienteEndpoints();
+app.MapUsuarioEndpoints();
 app.MapDevolucaoEndpoints();
 app.MapRelatorioEndpoints();
 

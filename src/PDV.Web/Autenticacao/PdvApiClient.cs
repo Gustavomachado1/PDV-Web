@@ -59,6 +59,14 @@ public sealed class PdvApiClient(
 
     public Task<IReadOnlyList<ClienteDto>> ListarClientesAsync(string busca, CancellationToken ct = default)
         => GetAsync<IReadOnlyList<ClienteDto>>($"api/clientes?busca={Uri.EscapeDataString(busca)}", ct);
+    public Task<UsuariosGestaoDto> ListarUsuariosAsync(string busca = "", CancellationToken ct = default)
+        => GetAsync<UsuariosGestaoDto>($"api/usuarios?busca={Uri.EscapeDataString(busca)}", ct);
+    public Task<UsuarioDto> SalvarUsuarioAsync(UsuarioRequest usuario, CancellationToken ct = default)
+        => SendAsync<UsuarioDto>(usuario.Id is null ? HttpMethod.Post : HttpMethod.Put,
+            usuario.Id is Guid id ? $"api/usuarios/{id}" : "api/usuarios", usuario, ct);
+    public Task<PerfilUsuarioDto> SalvarPerfilAsync(PerfilRequest perfil, CancellationToken ct = default)
+        => SendAsync<PerfilUsuarioDto>(perfil.Id is null ? HttpMethod.Post : HttpMethod.Put,
+            perfil.Id is Guid id ? $"api/usuarios/perfis/{id}" : "api/usuarios/perfis", perfil, ct);
     public Task<ClienteDto> SalvarClienteAsync(ClienteRequest cliente, CancellationToken ct = default)
         => SendAsync<ClienteDto>(cliente.Id is null ? HttpMethod.Post : HttpMethod.Put,
             cliente.Id is Guid id ? $"api/clientes/{id}" : "api/clientes", cliente, ct);
@@ -110,7 +118,7 @@ public sealed class PdvApiClient(
             return await response.Content.ReadFromJsonAsync<T>(cancellationToken: ct)
                 ?? throw new InvalidOperationException("A API retornou uma resposta vazia para a frente de caixa.");
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-            throw new UnauthorizedAccessException("Seu usuário não tem permissão para operar a frente de caixa.");
+            throw new UnauthorizedAccessException("Seu usuário não tem autorização para esta operação.");
         if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict or HttpStatusCode.NotFound)
             throw new InvalidOperationException(MensagemErroHttp.Para(response.StatusCode));
         throw new HttpRequestException(MensagemErroHttp.Para(response.StatusCode), null, response.StatusCode);
@@ -143,6 +151,21 @@ public sealed class PdvApiClient(
     public sealed record ClienteRequest(Guid? Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo = true);
     public sealed record ClienteDto(Guid Id, string Nome, string? Documento, string? Telefone, string? Email, bool Ativo);
     public sealed record CompraClienteDto(Guid VendaId, DateTime? FinalizadaEmUtc, int Status, decimal Total);
+    public sealed record UsuarioRequest(
+        Guid? Id, string Nome, string Login, string? Email, string? Senha,
+        Guid PerfilId, IReadOnlyList<Guid> FiliaisIds, int Status = 1);
+    public sealed record PerfilRequest(Guid? Id, string Nome, int Tipo, IReadOnlyList<Guid> PermissoesIds);
+    public sealed record UsuarioDto(
+        Guid Id, string Nome, string Login, string? Email, int Status, Guid PerfilId,
+        string PerfilNome, int TipoPerfil, IReadOnlyList<FilialUsuarioDto> Filiais);
+    public sealed record PerfilUsuarioDto(Guid Id, string Nome, int Tipo, IReadOnlyList<Guid> PermissoesIds);
+    public sealed record PermissaoUsuarioDto(Guid Id, string Codigo, string Descricao);
+    public sealed record FilialUsuarioDto(Guid Id, string Codigo, string Nome, bool Ativa);
+    public sealed record UsuariosGestaoDto(
+        IReadOnlyList<UsuarioDto> Usuarios,
+        IReadOnlyList<PerfilUsuarioDto> Perfis,
+        IReadOnlyList<FilialUsuarioDto> Filiais,
+        IReadOnlyList<PermissaoUsuarioDto> Permissoes);
     public sealed record DevolucaoVendaDto(Guid VendaId, DateTime FinalizadaEmUtc, Guid FilialId,
         Guid OperacaoCaixaOriginalId, bool CaixaOriginalAberto, bool PermiteAposFechamento,
         IReadOnlyList<ItemDevolucaoDto> Itens, bool ForaDoPrazo, bool PodeAutorizarForaDoPrazo);

@@ -1,0 +1,289 @@
+@page "/usuarios"
+@attribute [Authorize]
+@using PDV.Web.Autenticacao
+@inject PdvApiClient Api
+
+<PageTitle>Usuários</PageTitle>
+<h1 class="mb-4">Usuários e acessos</h1>
+@if (_erro is not null) { <div class="alert alert-danger" role="alert">@_erro</div> }
+@if (_aviso is not null) { <div class="alert alert-success" role="status">@_aviso</div> }
+@if (_carregando)
+{
+    <p role="status">Carregando usuários...</p>
+}
+else
+{
+    <div class="row g-4">
+        <div class="col-lg-5">
+            <section class="card"><div class="card-body">
+                <h2 class="h5">@(_form.Id is null ? "Novo usuário" : "Editar usuário")</h2>
+                <EditForm Model="_form" OnValidSubmit="SalvarAsync">
+                    <div class="mb-3"><label class="form-label" for="usuario-nome">Nome</label><InputText id="usuario-nome" class="form-control" @bind-Value="_form.Nome" maxlength="200" /></div>
+                    <div class="mb-3"><label class="form-label" for="usuario-login">Login</label><InputText id="usuario-login" class="form-control" @bind-Value="_form.Login" maxlength="100" /></div>
+                    <div class="mb-3"><label class="form-label" for="usuario-email">E-mail (opcional)</label><InputText id="usuario-email" class="form-control" type="email" @bind-Value="_form.Email" maxlength="200" /></div>
+                    <div class="mb-3">
+                        <label class="form-label" for="usuario-senha">@(_form.Id is null ? "Senha inicial" : "Nova senha (opcional)")</label>
+                        <InputText id="usuario-senha" class="form-control" type="password" @bind-Value="_form.Senha" autocomplete="new-password" />
+                        <div class="form-text">A senha deve ter pelo menos 12 caracteres. Ela nunca é exibida após salvar.</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="usuario-perfil">Perfil</label>
+                        <InputSelect id="usuario-perfil" class="form-select" @bind-Value="_form.PerfilId">
+                            <option value="@Guid.Empty">Selecione...</option>
+                            @foreach (var perfil in _dados?.Perfis ?? [])
+                            {
+                                <option value="@perfil.Id">@perfil.Nome</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <fieldset class="mb-3">
+                        <legend class="form-label">Filiais com acesso</legend>
+                        @foreach (var filial in _dados?.Filiais ?? [])
+                        {
+                            <div class="form-check">
+                                <input id="filial-@filial.Id" class="form-check-input" type="checkbox"
+                                       checked="@_form.FiliaisIds.Contains(filial.Id)"
+                                       @onchange="() => AlternarFilial(filial.Id)" />
+                                <label class="form-check-label" for="filial-@filial.Id">
+                                    @filial.Codigo — @filial.Nome
+                                    @if (!filial.Ativa) { <span class="badge text-bg-secondary ms-1">Inativa</span> }
+                                </label>
+                            </div>
+                        }
+                    </fieldset>
+                    <div class="mb-3">
+                        <label class="form-label" for="usuario-status">Status</label>
+                        <InputSelect id="usuario-status" class="form-select" @bind-Value="_form.Status">
+                            <option value="1">Ativo</option>
+                            <option value="2">Bloqueado</option>
+                            <option value="3">Inativo</option>
+                        </InputSelect>
+                    </div>
+                    <button class="btn btn-primary me-2" disabled="@_salvando">@(_salvando ? "Salvando..." : "Salvar usuário")</button>
+                    @if (_form.Id is not null) { <button type="button" class="btn btn-outline-secondary" @onclick="Novo">Cancelar edição</button> }
+                </EditForm>
+            </div></section>
+        </div>
+        <div class="col-lg-7">
+            <section class="card"><div class="card-body">
+                <h2 class="h5">Usuários cadastrados</h2>
+                <div class="input-group mb-3">
+                    <input class="form-control" @bind="_busca" @bind:event="oninput" placeholder="Nome, login ou e-mail" />
+                    <button class="btn btn-outline-primary" @onclick="BuscarAsync">Buscar</button>
+                </div>
+                <div class="table-responsive"><table class="table table-sm align-middle">
+                    <thead><tr><th>Usuário</th><th>Perfil</th><th>Filiais</th><th>Status</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var usuario in _dados?.Usuarios ?? [])
+                        {
+                            <tr @key="usuario.Id">
+                                <td>@usuario.Nome<br /><small class="text-muted">@usuario.Login@if (usuario.Email is not null) { <span> · @usuario.Email</span> }</small></td>
+                                <td>@usuario.PerfilNome</td>
+                                <td>@string.Join(", ", usuario.Filiais.Select(x => x.Codigo))</td>
+                                <td>@NomeStatus(usuario.Status)</td>
+                                <td><button class="btn btn-sm btn-outline-primary" @onclick="() => Editar(usuario)">Editar</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table></div>
+            </div></section>
+        </div>
+        <div class="col-12">
+            <section class="card"><div class="card-body">
+                <h2 class="h5">Perfis e permissões</h2>
+                <EditForm Model="_perfilForm" OnValidSubmit="SalvarPerfilAsync">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label" for="perfil-nome">Nome do perfil</label>
+                            <InputText id="perfil-nome" class="form-control" @bind-Value="_perfilForm.Nome" maxlength="200" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label" for="perfil-tipo">Tipo</label>
+                            <InputSelect id="perfil-tipo" class="form-select" @bind-Value="_perfilForm.Tipo">
+                                <option value="1">Administrador</option>
+                                <option value="2">Gerente</option>
+                                <option value="3">Operador</option>
+                                <option value="4">Estoquista</option>
+                                <option value="5">Personalizado</option>
+                            </InputSelect>
+                        </div>
+                        <div class="col-md-3 d-flex align-items-end">
+                            <button class="btn btn-primary me-2" disabled="@_salvandoPerfil">@(_salvandoPerfil ? "Salvando..." : "Salvar perfil")</button>
+                            @if (_perfilForm.Id is not null) { <button type="button" class="btn btn-outline-secondary" @onclick="NovoPerfil">Cancelar</button> }
+                        </div>
+                    </div>
+                    <fieldset class="mt-3">
+                        <legend class="form-label">Permissões</legend>
+                        <div class="row">
+                            @foreach (var permissao in _dados?.Permissoes ?? [])
+                            {
+                                <div class="col-md-6 col-xl-4">
+                                    <div class="form-check">
+                                        <input id="permissao-@permissao.Id" class="form-check-input" type="checkbox"
+                                               checked="@_perfilForm.PermissoesIds.Contains(permissao.Id)"
+                                               @onchange="() => AlternarPermissao(permissao.Id)" />
+                                        <label class="form-check-label" for="permissao-@permissao.Id">
+                                            @permissao.Descricao <small class="text-muted d-block">@permissao.Codigo</small>
+                                        </label>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    </fieldset>
+                </EditForm>
+                <div class="table-responsive mt-3"><table class="table table-sm align-middle">
+                    <thead><tr><th>Perfil</th><th>Tipo</th><th>Permissões</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var perfil in _dados?.Perfis ?? [])
+                        {
+                            <tr @key="perfil.Id">
+                                <td>@perfil.Nome</td>
+                                <td>@NomeTipoPerfil(perfil.Tipo)</td>
+                                <td>@perfil.PermissoesIds.Count</td>
+                                <td><button class="btn btn-sm btn-outline-primary" @onclick="() => EditarPerfil(perfil)">Editar</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table></div>
+            </div></section>
+        </div>
+    </div>
+}
+
+@code {
+    private UsuariosForm _form = new();
+    private PerfilForm _perfilForm = new();
+    private PdvApiClient.UsuariosGestaoDto? _dados;
+    private string _busca = "";
+    private string? _erro, _aviso;
+    private bool _carregando = true, _salvando, _salvandoPerfil;
+
+    protected override async Task OnInitializedAsync() => await BuscarAsync();
+
+    private async Task BuscarAsync()
+    {
+        _carregando = true;
+        try
+        {
+            _dados = await Api.ListarUsuariosAsync(_busca);
+            _erro = null;
+        }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = e.Message;
+        }
+        finally { _carregando = false; }
+    }
+
+    private async Task SalvarAsync()
+    {
+        _salvando = true;
+        _erro = _aviso = null;
+        try
+        {
+            await Api.SalvarUsuarioAsync(new PdvApiClient.UsuarioRequest(
+                _form.Id, _form.Nome, _form.Login, _form.Email, _form.Senha,
+                _form.PerfilId, _form.FiliaisIds.ToArray(), _form.Status));
+            Novo();
+            _aviso = "Cadastro de usuário salvo.";
+            await BuscarAsync();
+        }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = e.Message;
+        }
+        finally { _salvando = false; }
+    }
+
+    private async Task SalvarPerfilAsync()
+    {
+        _salvandoPerfil = true;
+        _erro = _aviso = null;
+        try
+        {
+            await Api.SalvarPerfilAsync(new PdvApiClient.PerfilRequest(
+                _perfilForm.Id, _perfilForm.Nome, _perfilForm.Tipo,
+                _perfilForm.PermissoesIds.ToArray()));
+            NovoPerfil();
+            _aviso = "Perfil e permissões salvos.";
+            await BuscarAsync();
+        }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = e.Message;
+        }
+        finally { _salvandoPerfil = false; }
+    }
+
+    private void Editar(PdvApiClient.UsuarioDto usuario)
+        => _form = new UsuariosForm
+        {
+            Id = usuario.Id,
+            Nome = usuario.Nome,
+            Login = usuario.Login,
+            Email = usuario.Email,
+            PerfilId = usuario.PerfilId,
+            FiliaisIds = usuario.Filiais.Select(x => x.Id).ToHashSet(),
+            Status = usuario.Status
+        };
+
+    private void AlternarFilial(Guid filialId)
+    {
+        if (!_form.FiliaisIds.Add(filialId))
+            _form.FiliaisIds.Remove(filialId);
+    }
+
+    private void EditarPerfil(PdvApiClient.PerfilUsuarioDto perfil)
+        => _perfilForm = new PerfilForm
+        {
+            Id = perfil.Id,
+            Nome = perfil.Nome,
+            Tipo = perfil.Tipo,
+            PermissoesIds = perfil.PermissoesIds.ToHashSet()
+        };
+
+    private void AlternarPermissao(Guid permissaoId)
+    {
+        if (!_perfilForm.PermissoesIds.Add(permissaoId))
+            _perfilForm.PermissoesIds.Remove(permissaoId);
+    }
+
+    private void Novo() => _form = new UsuariosForm();
+    private void NovoPerfil() => _perfilForm = new PerfilForm();
+    private static string NomeStatus(int status) => status switch
+    {
+        1 => "Ativo",
+        2 => "Bloqueado",
+        3 => "Inativo",
+        _ => "Desconhecido"
+    };
+    private static string NomeTipoPerfil(int tipo) => tipo switch
+    {
+        1 => "Administrador",
+        2 => "Gerente",
+        3 => "Operador",
+        4 => "Estoquista",
+        5 => "Personalizado",
+        _ => "Desconhecido"
+    };
+
+    private sealed class UsuariosForm
+    {
+        public Guid? Id { get; set; }
+        public string Nome { get; set; } = "";
+        public string Login { get; set; } = "";
+        public string? Email { get; set; }
+        public string? Senha { get; set; }
+        public Guid PerfilId { get; set; }
+        public HashSet<Guid> FiliaisIds { get; set; } = [];
+        public int Status { get; set; } = 1;
+    }
+
+    private sealed class PerfilForm
+    {
+        public Guid? Id { get; set; }
+        public string Nome { get; set; } = "";
+        public int Tipo { get; set; } = 5;
+        public HashSet<Guid> PermissoesIds { get; set; } = [];
+    }
+}
