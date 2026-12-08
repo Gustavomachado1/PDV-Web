@@ -5,7 +5,22 @@
 
 <PageTitle>Devoluções</PageTitle>
 <h1 class="mb-4">Devoluções</h1>
-<div class="alert alert-info">A venda precisa estar dentro do prazo da empresa. Se o caixa original estiver fechado, a política deve permitir e a devolução será lançada em outro caixa aberto da mesma filial.</div>
+@if (_motivos is not null)
+{
+    <div class="alert alert-info">
+        <p>Prazo configurado: @_motivos.PrazoDias dias.</p>
+        <p>
+            @(_motivos.PermiteForaDoPrazo
+                ? "Devoluções fora do prazo podem exigir permissão específica e justificativa."
+                : "Devoluções fora do prazo estão bloqueadas pela política da empresa.")
+        </p>
+        <p class="mb-0">
+            @(_motivos.PermiteAposFechamento
+                ? "Após o fechamento do caixa original, a devolução pode ser lançada em outro caixa aberto da mesma filial."
+                : "A política da empresa não permite devoluções após o fechamento do caixa original.")
+        </p>
+    </div>
+}
 @if (_erro is not null) { <div class="alert alert-danger" role="alert">@_erro</div> }
 @if (_resultado is not null) { <div class="alert alert-success" role="status">Devolução registrada. Total: @_resultado.Total.ToString("C2").</div> }
 @if (_motivos?.PodeGerenciar == true)

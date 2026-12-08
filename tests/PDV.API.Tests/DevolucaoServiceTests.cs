@@ -23,6 +23,77 @@ public class DevolucaoServiceTests
     }
 
     [Fact]
+    public async Task DevolucaoForaDoPrazoBloqueiaQuandoPoliticaNaoPermiteExcecao()
+    {
+        await using var contexto = await CriarContextoAsync(
+            permiteAposFechamento: true, diasDesdeVenda: 45);
+
+        var erro = await Assert.ThrowsAsync<DevolucaoException>(() =>
+            contexto.Servico.ObterVendaAsync(contexto.Venda.Id, CancellationToken.None));
+
+        Assert.Equal(409, erro.StatusCode);
+    }
+
+    [Fact]
+    public async Task DevolucaoForaDoPrazoExigePermissaoEspecifica()
+    {
+        await using var contexto = await CriarContextoAsync(
+            permiteAposFechamento: true,
+            permiteForaDoPrazo: true,
+            diasDesdeVenda: 45);
+
+        var erro = await Assert.ThrowsAsync<DevolucaoException>(() =>
+            contexto.Servico.RegistrarAsync(
+                contexto.Venda.Id,
+                CriarSolicitacao(contexto, justificativaForaDoPrazo: "Exceção solicitada"),
+                CancellationToken.None));
+
+        Assert.Equal(403, erro.StatusCode);
+        Assert.Empty(await contexto.Db.DevolucoesVendas.ToListAsync());
+    }
+
+    [Fact]
+    public async Task DevolucaoForaDoPrazoExigeJustificativaMesmoComPermissao()
+    {
+        await using var contexto = await CriarContextoAsync(
+            permiteAposFechamento: true,
+            permiteForaDoPrazo: true,
+            usuarioPodeAutorizarForaDoPrazo: true,
+            diasDesdeVenda: 45);
+
+        var erro = await Assert.ThrowsAsync<DevolucaoException>(() =>
+            contexto.Servico.RegistrarAsync(
+                contexto.Venda.Id,
+                CriarSolicitacao(contexto, justificativaForaDoPrazo: " "),
+                CancellationToken.None));
+
+        Assert.Equal(403, erro.StatusCode);
+        Assert.Empty(await contexto.Db.DevolucoesVendas.ToListAsync());
+    }
+
+    [Fact]
+    public async Task DevolucaoForaDoPrazoAutorizadaRegistraJustificativaNoHistorico()
+    {
+        await using var contexto = await CriarContextoAsync(
+            permiteAposFechamento: true,
+            permiteForaDoPrazo: true,
+            usuarioPodeAutorizarForaDoPrazo: true,
+            diasDesdeVenda: 45);
+
+        var resultado = await contexto.Servico.RegistrarAsync(
+            contexto.Venda.Id,
+            CriarSolicitacao(contexto, justificativaForaDoPrazo: "  Exceção aprovada  "),
+            CancellationToken.None);
+        var historico = await contexto.Servico.ListarHistoricoAsync(
+            contexto.Venda.Id, CancellationToken.None);
+
+        var registro = Assert.Single(historico.Devolucoes);
+        Assert.Equal(resultado.DevolucaoId, registro.DevolucaoId);
+        Assert.True(registro.ForaDoPrazo);
+        Assert.Equal("Exceção aprovada", registro.JustificativaForaDoPrazo);
+    }
+
+    [Fact]
     public async Task HistoricoContinuaDisponivelQuandoPoliticaBloqueiaNovasDevolucoes()
     {
         await using var contexto = await CriarContextoAsync(permiteAposFechamento: false);
@@ -68,6 +139,65 @@ public class DevolucaoServiceTests
             .Where(x => x.ProdutoId == contexto.ItemVenda.ProdutoId)
             .Select(x => x.Quantidade)
             .SingleAsync());
+    }
+
+    [Fact]
+    public async Task DevolucoesParciaisAcumuladasNaoPodemExcederQuantidadeVendida()
+    {
+        await using var contexto = await CriarContextoAsync(permiteAposFechamento: true);
+        var primeiraDevolucao = CriarSolicitacao(contexto);
+
+        await contexto.Servico.RegistrarAsync(
+            contexto.Venda.Id, primeiraDevolucao, CancellationToken.None);
+
+        var tentativaExcedente = primeiraDevolucao with
+        {
+            Itens =
+            [
+                new ItemDevolucaoSolicitado(
+                    contexto.ItemVenda.Id, 2m, DestinoItemDevolvido.ReintegrarEstoque)
+            ]
+        };
+        var erro = await Assert.ThrowsAsync<DevolucaoException>(() =>
+            contexto.Servico.RegistrarAsync(
+                contexto.Venda.Id, tentativaExcedente, CancellationToken.None));
+
+        Assert.Equal(409, erro.StatusCode);
+        Assert.Single(await contexto.Db.DevolucoesVendas.ToListAsync());
+        Assert.Single(await contexto.Db.PagamentosDevolucoesVendas.ToListAsync());
+        Assert.Equal(1m, await contexto.Db.SaldosEstoque
+            .Select(x => x.Quantidade)
+            .SingleAsync());
+    }
+
+    [Fact]
+    public async Task DevolucoesParciaisRespeitamAsFormasDePagamentoOriginaisRestantes()
+    {
+        await using var contexto = await CriarContextoAsync(permiteAposFechamento: true);
+        var pagamentoDinheiro = await contexto.Db.PagamentosVenda.SingleAsync();
+        pagamentoDinheiro.Valor = 10m;
+        contexto.Db.PagamentosVenda.Add(new PagamentoVenda
+        {
+            EmpresaId = contexto.Venda.EmpresaId,
+            FilialId = contexto.Venda.FilialId,
+            VendaId = contexto.Venda.Id,
+            Forma = FormaPagamento.Pix,
+            Valor = 10m
+        });
+        await contexto.Db.SaveChangesAsync();
+
+        await contexto.Servico.RegistrarAsync(
+            contexto.Venda.Id, CriarSolicitacao(contexto), CancellationToken.None);
+        await contexto.Servico.RegistrarAsync(
+            contexto.Venda.Id, CriarSolicitacao(contexto), CancellationToken.None);
+
+        var pagamentosDevolvidos = await contexto.Db.PagamentosDevolucoesVendas.ToListAsync();
+        Assert.Equal(2, pagamentosDevolvidos.Count);
+        Assert.Contains(pagamentosDevolvidos, x =>
+            x.Forma == FormaPagamento.Dinheiro && x.Valor == 10m);
+        Assert.Contains(pagamentosDevolvidos, x =>
+            x.Forma == FormaPagamento.Pix && x.Valor == 10m);
+        Assert.Equal(2, await contexto.Db.DevolucoesVendas.CountAsync());
     }
 
     [Fact]
@@ -117,7 +247,21 @@ public class DevolucaoServiceTests
             .SingleAsync());
     }
 
-    private static async Task<ContextoTeste> CriarContextoAsync(bool permiteAposFechamento)
+    private static RegistrarDevolucaoRequest CriarSolicitacao(
+        ContextoTeste contexto, string? justificativaForaDoPrazo = null)
+        => new(
+            contexto.Motivo.Id,
+            contexto.OperacaoAberta.Id,
+            [new ItemDevolucaoSolicitado(
+                contexto.ItemVenda.Id, 1m, DestinoItemDevolvido.ReintegrarEstoque)],
+            ConfirmouEstornoFinanceiro: true,
+            JustificativaForaDoPrazo: justificativaForaDoPrazo);
+
+    private static async Task<ContextoTeste> CriarContextoAsync(
+        bool permiteAposFechamento,
+        bool permiteForaDoPrazo = false,
+        bool usuarioPodeAutorizarForaDoPrazo = false,
+        int diasDesdeVenda = 1)
     {
         var empresa = new Empresa
         {
@@ -134,11 +278,16 @@ public class DevolucaoServiceTests
             Login = "operador",
             PerfilId = perfil.Id
         };
-        var permissao = new Permissao
+        var permissoes = new List<Permissao>
         {
-            Codigo = "venda.devolver",
-            Descricao = "Registrar devoluções"
+            new() { Codigo = "venda.devolver", Descricao = "Registrar devoluções" }
         };
+        if (usuarioPodeAutorizarForaDoPrazo)
+            permissoes.Add(new Permissao
+            {
+                Codigo = "venda.devolver.fora.prazo",
+                Descricao = "Autorizar devoluções fora do prazo"
+            });
         var caixaFechado = new Caixa
         {
             EmpresaId = empresa.Id,
@@ -183,7 +332,7 @@ public class DevolucaoServiceTests
             OperacaoCaixaId = operacaoOriginal.Id,
             OperadorId = usuario.Id,
             Status = StatusVenda.Finalizada,
-            FinalizadaEmUtc = DateTime.UtcNow.AddDays(-1)
+            FinalizadaEmUtc = DateTime.UtcNow.AddDays(-diasDesdeVenda)
         };
         var itemVenda = new ItemVenda
         {
@@ -207,13 +356,13 @@ public class DevolucaoServiceTests
         db.Filiais.Add(filial);
         db.Perfis.Add(perfil);
         db.Usuarios.Add(usuario);
-        db.Permissoes.Add(permissao);
-        db.PerfisPermissoes.Add(new PerfilPermissao
+        db.Permissoes.AddRange(permissoes);
+        db.PerfisPermissoes.AddRange(permissoes.Select(permissao => new PerfilPermissao
         {
             EmpresaId = empresa.Id,
             PerfilId = perfil.Id,
             PermissaoId = permissao.Id
-        });
+        }));
         db.UsuariosFiliais.Add(new UsuarioFilial
         {
             EmpresaId = empresa.Id,
@@ -237,7 +386,8 @@ public class DevolucaoServiceTests
         {
             EmpresaId = empresa.Id,
             PrazoDias = 30,
-            PermiteAposFechamento = permiteAposFechamento
+            PermiteAposFechamento = permiteAposFechamento,
+            PermiteForaDoPrazo = permiteForaDoPrazo
         });
         db.SaldosEstoque.Add(new SaldoEstoque
         {
