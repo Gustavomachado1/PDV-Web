@@ -38,6 +38,14 @@
         <p>Modo experimental: esta página registra dados no dispositivo; pagamentos em dinheiro e cartões devem ser confirmados fora do sistema. Ao reconectar, sincronize as vendas pela tela online do mesmo caixa. Não limpe os dados do navegador enquanto houver vendas pendentes.</p>
         <p id="status" class="alerta" role="status" aria-live="polite">Carregando os dados locais…</p>
         <section>
+            <h2>Proteção do armazenamento local</h2>
+            <p>Solicitar armazenamento persistente reduz a chance de o navegador remover estes dados automaticamente. Isso não substitui backup e não impede que alguém limpe os dados do site.</p>
+            <button id="solicitar-armazenamento" type="button" class="botao-secundario">
+                Solicitar armazenamento persistente
+            </button>
+            <p id="estado-armazenamento" role="status" aria-live="polite">Verificando suporte do navegador…</p>
+        </section>
+        <section>
             <label for="terminal">Caixa preparado</label>
             <select id="terminal" disabled></select>
             <p id="limites"></p>

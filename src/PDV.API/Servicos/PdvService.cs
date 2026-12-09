@@ -350,9 +350,37 @@ public sealed class PdvService(
 
     public async Task<VendaOfflineSincronizadaPdvDto> SincronizarVendaOfflineAsync(
         Guid caixaId, VendaOfflineSincronizacaoPdvRequest? request, CancellationToken ct)
+        => await SincronizarVendaOfflineInternaAsync(caixaId, request, null, ct);
+
+    public async Task<VendaOfflineSincronizadaPdvDto> ReconciliarVendaOfflineAsync(
+        Guid caixaDestinoId, ReconciliarVendaOfflinePdvRequest? request, CancellationToken ct)
+    {
+        if (request is null || request.OperacaoDestinoId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(request.Login) ||
+            string.IsNullOrWhiteSpace(request.Pin) == string.IsNullOrWhiteSpace(request.Senha) ||
+            string.IsNullOrWhiteSpace(request.Justificativa) ||
+            request.Justificativa.Trim().Length > 500)
+            throw PdvException.Validacao(
+                "Informe a operação de destino, as credenciais de outro gerente e uma justificativa de até 500 caracteres.");
+
+        return await SincronizarVendaOfflineInternaAsync(
+            caixaDestinoId,
+            request.Venda,
+            new ReconciliacaoVendaOffline(
+                request.OperacaoDestinoId, request.Login, request.Pin, request.Senha,
+                request.Justificativa.Trim()),
+            ct);
+    }
+
+    private async Task<VendaOfflineSincronizadaPdvDto> SincronizarVendaOfflineInternaAsync(
+        Guid caixaRotaId,
+        VendaOfflineSincronizacaoPdvRequest? request,
+        ReconciliacaoVendaOffline? reconciliacao,
+        CancellationToken ct)
     {
         if (request is null || request.Id == Guid.Empty || request.EmpresaId == Guid.Empty ||
-            request.FilialId == Guid.Empty || request.CaixaId != caixaId ||
+            caixaRotaId == Guid.Empty || request.FilialId == Guid.Empty ||
+            request.CaixaId == Guid.Empty ||
             request.OperacaoId == Guid.Empty || request.OperadorId == Guid.Empty ||
             request.AutorizacaoOfflineId is not Guid autorizacaoId || autorizacaoId == Guid.Empty ||
             !Guid.TryParse(request.SnapshotId, out var snapshotId) || snapshotId == Guid.Empty ||
@@ -377,13 +405,35 @@ public sealed class PdvService(
 
         var usuarioId = await ExigirPermissaoAsync("caixa.consultar", ct);
         var operacao = await db.OperacoesCaixa
-            .SingleOrDefaultAsync(x => x.Id == request.OperacaoId && x.CaixaId == caixaId, ct)
+            .SingleOrDefaultAsync(x => x.Id == request.OperacaoId && x.CaixaId == request.CaixaId, ct)
             ?? throw PdvException.NaoEncontrado("A operação de caixa da venda offline não foi encontrada.");
         if (request.EmpresaId != operacao.EmpresaId || request.FilialId != operacao.FilialId ||
-            request.OperadorId != operacao.UsuarioAberturaId || usuarioId != request.OperadorId ||
+            request.OperadorId != operacao.UsuarioAberturaId ||
+            (reconciliacao is null && usuarioId != request.OperadorId) ||
             !await db.UsuariosFiliais.AnyAsync(
                 x => x.UsuarioId == usuarioId && x.FilialId == operacao.FilialId, ct))
             throw PdvException.NaoEncontrado("A venda offline não pertence a uma operação disponível para este usuário.");
+
+        if (reconciliacao is null && caixaRotaId != request.CaixaId)
+            throw PdvException.NaoEncontrado("A venda offline pertence a outro caixa.");
+
+        var operacaoDestino = operacao;
+        if (reconciliacao is not null)
+        {
+            operacaoDestino = await db.OperacoesCaixa
+                .SingleOrDefaultAsync(x => x.Id == reconciliacao.OperacaoDestinoId &&
+                    x.CaixaId == caixaRotaId, ct)
+                ?? throw PdvException.NaoEncontrado("A operação de destino não foi encontrada neste caixa.");
+            if (operacaoDestino.EmpresaId != operacao.EmpresaId ||
+                operacaoDestino.FilialId != operacao.FilialId ||
+                operacaoDestino.UsuarioAberturaId != usuarioId)
+                throw PdvException.Proibido(
+                    "A reconciliação exige uma operação aberta da mesma filial, iniciada pelo usuário atual.");
+            if (!await db.Caixas.AnyAsync(
+                    x => x.Id == caixaRotaId && x.FilialId == operacao.FilialId && x.Ativo, ct) ||
+                !await db.Filiais.AnyAsync(x => x.Id == operacao.FilialId && x.Ativa, ct))
+                throw PdvException.Conflito("O caixa e a filial de destino precisam estar ativos.");
+        }
 
         var payloadHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request)));
         var registroIdempotencia = await db.Auditoria.IgnoreQueryFilters()
@@ -398,7 +448,8 @@ public sealed class PdvService(
 
             var registro = LerAuditoriaSincronizacao(registroIdempotencia);
             if (registro.HashPayload != payloadHash || registro.OperacaoId != operacao.Id ||
-                registro.AutorizacaoOfflineId != autorizacaoId)
+                registro.AutorizacaoOfflineId != autorizacaoId ||
+                (registro.OperacaoDestinoId ?? registro.OperacaoId) != operacaoDestino.Id)
                 throw PdvException.Conflito("A venda offline já foi sincronizada com outros dados.");
 
             var respostaRepetida = CriarRespostaSincronizacao(registro);
@@ -410,13 +461,60 @@ public sealed class PdvService(
         if (await db.Vendas.IgnoreQueryFilters().AnyAsync(x => x.Id == request.Id, ct))
             throw PdvException.Conflito("O identificador offline já está associado a outra venda.");
 
-        if (operacao.EncerradoEmUtc is not null)
-            throw PdvException.Conflito(
-                "A operação precisa estar aberta e autenticada pelo operador original para sincronizar a venda.");
+        Guid? autorizadorReconciliacaoId = null;
+        if (reconciliacao is null)
+        {
+            if (operacao.EncerradoEmUtc is not null)
+                throw PdvException.Conflito(
+                    "A operação original está fechada. Reconcile a venda em uma operação aberta com autorização gerencial.");
+        }
+        else
+        {
+            if (operacao.EncerradoEmUtc is null ||
+                request.CriadaEmUtc < operacao.AbertoEmUtc ||
+                request.CriadaEmUtc > operacao.EncerradoEmUtc.Value)
+                throw PdvException.Conflito(
+                    "A venda precisa ter ocorrido enquanto a operação original estava aberta.");
+            if (operacaoDestino.EncerradoEmUtc is not null)
+                throw PdvException.Conflito("A operação de destino precisa estar aberta para reconciliar a venda.");
+
+            var autorizador = !string.IsNullOrWhiteSpace(reconciliacao.Pin)
+                ? await autenticacao.AutorizarComPinAsync(
+                    operacao.EmpresaId, reconciliacao.Login, reconciliacao.Pin, ct)
+                : await autenticacao.ReautenticarParaAutorizacaoAsync(
+                    operacao.EmpresaId, reconciliacao.Login, reconciliacao.Senha!, ct);
+            if (autorizador is null)
+                throw PdvException.NaoAutorizado("As credenciais do gerente são inválidas.");
+            if (autorizador.Id == usuarioId || autorizador.Id == request.OperadorId)
+                throw PdvException.Proibido(
+                    "O operador da reconciliação e o operador da venda não podem autorizá-la.");
+            if (!await db.UsuariosFiliais.AnyAsync(
+                    x => x.UsuarioId == autorizador.Id && x.FilialId == operacao.FilialId, ct))
+                throw PdvException.Proibido("O gerente não está habilitado para a filial desta operação.");
+            if (!await autorizacao.TemPermissaoAsync(autorizador.Id, "caixa.fechar", ct))
+                throw PdvException.Proibido(
+                    "O usuário informado não tem permissão para autorizar a reconciliação offline.");
+            autorizadorReconciliacaoId = autorizador.Id;
+
+            var agoraAutorizacao = DateTime.UtcNow;
+            db.Autorizacoes.Add(new AutorizacaoOperacao
+            {
+                EmpresaId = operacao.EmpresaId,
+                FilialId = operacao.FilialId,
+                SolicitanteId = usuarioId,
+                AutorizadorId = autorizador.Id,
+                Operacao = "pdv.offline.reconciliar",
+                Referencia = $"{request.Id:N}:{operacao.Id:N}:{operacaoDestino.Id:N}",
+                Justificativa = reconciliacao.Justificativa,
+                Resultado = ResultadoAutorizacao.Aprovada,
+                SolicitadaEmUtc = agoraAutorizacao,
+                DecididaEmUtc = agoraAutorizacao
+            });
+        }
 
         if (!autorizacaoOffline.TentarValidarVenda(
                 request.ConcessaoProtegida, operacao.EmpresaId, operacao.FilialId,
-                caixaId, operacao.Id, request.OperadorId, snapshotId,
+                request.CaixaId, operacao.Id, request.OperadorId, snapshotId,
                 request.CriadaEmUtc, out var concessao) ||
             concessao is null || concessao.Id != autorizacaoId)
             throw PdvException.Conflito("A concessão offline não autoriza esta venda ou seu horário.");
@@ -468,7 +566,7 @@ public sealed class PdvService(
                     MidpointRounding.AwayFromZero) != item.Subtotal ||
                 !provaProdutoOffline.TentarValidarVenda(
                     item.ConcessaoProdutoOffline, operacao.EmpresaId, operacao.FilialId,
-                    caixaId, operacao.Id, request.OperadorId, snapshotId,
+                    request.CaixaId, operacao.Id, request.OperadorId, snapshotId,
                     request.CriadaEmUtc, out var prova) ||
                 prova is null || prova.ProdutoId != item.ProdutoId ||
                 prova.Descricao != item.Descricao || prova.UnidadeMedida != item.UnidadeMedida ||
@@ -514,7 +612,7 @@ public sealed class PdvService(
                 request.AutorizacaoGerencialOfflineId is not Guid excecaoId ||
                 !autorizacaoOffline.TentarValidarExcecaoGerencial(
                     request.ConcessaoGerencialOfflineProtegida, excecaoId, autorizacaoId,
-                    operacao.EmpresaId, operacao.FilialId, caixaId, operacao.Id,
+                    operacao.EmpresaId, operacao.FilialId, request.CaixaId, operacao.Id,
                     request.OperadorId, snapshotId, request.CriadaEmUtc, request.Total,
                     out excecaoGerencial) ||
                 excecaoGerencial is null)
@@ -559,7 +657,7 @@ public sealed class PdvService(
             Id = request.Id,
             EmpresaId = operacao.EmpresaId,
             FilialId = operacao.FilialId,
-            OperacaoCaixaId = operacao.Id,
+            OperacaoCaixaId = operacaoDestino.Id,
             OperadorId = request.OperadorId,
             Status = StatusVenda.Finalizada,
             IniciadaEmUtc = request.CriadaEmUtc,
@@ -629,7 +727,9 @@ public sealed class PdvService(
 
         var registroAuditoria = new AuditoriaVendaOfflinePdv(
             request.Id, payloadHash, operacao.Id, autorizacaoId, request.Total,
-            request.CriadaEmUtc, sincronizadaEmUtc, divergenciasPreco, estoquesNegativos);
+            request.CriadaEmUtc, sincronizadaEmUtc, divergenciasPreco, estoquesNegativos,
+            operacaoDestino.Id, autorizadorReconciliacaoId,
+            reconciliacao?.Justificativa);
         db.Auditoria.Add(new RegistroAuditoria
         {
             Id = request.Id,
@@ -664,6 +764,9 @@ public sealed class PdvService(
 
         return CriarRespostaSincronizacao(registroAuditoria);
     }
+
+    private sealed record ReconciliacaoVendaOffline(
+        Guid OperacaoDestinoId, string Login, string? Pin, string? Senha, string Justificativa);
 
     public async Task<CarrinhoPdvDto> ObterCarrinhoAsync(Guid caixaId, CancellationToken ct)
     {
@@ -1404,6 +1507,13 @@ public sealed record VendaOfflineSincronizacaoPdvRequest(
     string? ConcessaoProtegida,
     Guid? AutorizacaoGerencialOfflineId = null,
     string? ConcessaoGerencialOfflineProtegida = null);
+public sealed record ReconciliarVendaOfflinePdvRequest(
+    VendaOfflineSincronizacaoPdvRequest Venda,
+    Guid OperacaoDestinoId,
+    string Login,
+    string? Pin,
+    string? Senha,
+    string Justificativa);
 public sealed record VendaOfflineItemPdvRequest(
     Guid ProdutoId,
     string Descricao,
@@ -1435,7 +1545,10 @@ internal sealed record AuditoriaVendaOfflinePdv(
     DateTime OcorridaEmUtc,
     DateTime SincronizadaEmUtc,
     IReadOnlyList<DivergenciaPrecoOfflinePdvDto> DivergenciasPreco,
-    IReadOnlyList<EstoqueNegativoOfflinePdvDto> EstoquesNegativos);
+    IReadOnlyList<EstoqueNegativoOfflinePdvDto> EstoquesNegativos,
+    Guid? OperacaoDestinoId = null,
+    Guid? AutorizadorReconciliacaoId = null,
+    string? JustificativaReconciliacao = null);
 internal sealed record AuditoriaConsumoConcessaoOfflinePdv(
     Guid VendaId,
     Guid AutorizacaoOfflineId,

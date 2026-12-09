@@ -38,6 +38,11 @@ public sealed class PdvApiClient(
         => SendAsync<VendaOfflineSincronizadaDto>(
             HttpMethod.Post, $"api/pdv/caixas/{caixaId}/vendas-offline/sincronizar", venda, ct);
 
+    public Task<VendaOfflineSincronizadaDto> ReconciliarVendaOfflineAsync(
+        Guid caixaDestinoId, ReconciliarVendaOfflineRequest request, CancellationToken ct = default)
+        => SendAsync<VendaOfflineSincronizadaDto>(
+            HttpMethod.Post, $"api/pdv/caixas/{caixaDestinoId}/vendas-offline/reconciliar", request, ct);
+
     public Task<CarrinhoDto> ObterCarrinhoAsync(Guid caixaId, CancellationToken ct = default)
         => GetAsync<CarrinhoDto>($"api/pdv/caixas/{caixaId}/carrinho", ct);
 
@@ -221,6 +226,13 @@ public sealed class PdvApiClient(
         Guid VendaId, DateTime SincronizadaEmUtc, decimal Total,
         IReadOnlyList<DivergenciaPrecoOfflineDto> DivergenciasPreco,
         IReadOnlyList<EstoqueNegativoOfflineDto> EstoquesNegativos);
+    public sealed record ReconciliarVendaOfflineRequest(
+        PDV.Web.Client.Services.OfflineSaleQueueEntry Venda,
+        Guid OperacaoDestinoId,
+        string Login,
+        string? Pin,
+        string? Senha,
+        string Justificativa);
     public sealed record DivergenciaPrecoOfflineDto(
         Guid ProdutoId, decimal PrecoOffline, decimal? PrecoAtual, decimal Quantidade);
     public sealed record EstoqueNegativoOfflineDto(

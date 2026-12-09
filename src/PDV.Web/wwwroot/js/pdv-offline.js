@@ -3,6 +3,8 @@ import {
     listarAutorizacoesOffline,
     listarVendasPendentes,
     listarVendasSincronizadas,
+    solicitarArmazenamentoPersistente,
+    verificarArmazenamentoPersistente,
     obterSnapshot
 } from "./offlineCatalogStore.js";
 
@@ -13,6 +15,8 @@ const carrinhoContainer = elemento("itens-carrinho");
 const pagamentosContainer = elemento("pagamentos");
 const terminalSelect = elemento("terminal");
 const status = elemento("status");
+const estadoArmazenamento = elemento("estado-armazenamento");
+const botaoArmazenamento = elemento("solicitar-armazenamento");
 const totalElemento = elemento("total-venda");
 const limiteElemento = elemento("limites");
 const formaPagamento = elemento("forma-pagamento");
@@ -65,6 +69,43 @@ function definirStatus(mensagem, erro = false) {
     status.textContent = mensagem;
     status.classList.toggle("alert-danger", erro);
     status.classList.toggle("alert-info", !erro);
+}
+
+function definirEstadoArmazenamento(mensagem, erro = false) {
+    estadoArmazenamento.textContent = mensagem;
+    estadoArmazenamento.classList.toggle("alerta-danger", erro);
+    estadoArmazenamento.classList.toggle("alerta", erro);
+}
+
+function descreverEstadoArmazenamento(estado) {
+    if (!estado.disponivel)
+        return "Este navegador não oferece armazenamento persistente; os dados podem ser removidos automaticamente.";
+    if (estado.persistente)
+        return "O navegador não deverá remover esses dados automaticamente por falta de espaço. Isso não protege contra limpeza manual.";
+    return "O armazenamento persistente ainda não foi concedido. Solicite-o antes de usar o modo offline.";
+}
+
+async function atualizarEstadoArmazenamento() {
+    try {
+        definirEstadoArmazenamento(
+            descreverEstadoArmazenamento(await verificarArmazenamentoPersistente()));
+    } catch (error) {
+        definirEstadoArmazenamento(
+            `Não foi possível verificar o armazenamento persistente: ${error.message}`, true);
+    }
+}
+
+async function solicitarProtecaoArmazenamento() {
+    botaoArmazenamento.disabled = true;
+    try {
+        const estado = await solicitarArmazenamentoPersistente();
+        definirEstadoArmazenamento(descreverEstadoArmazenamento(estado), !estado.persistente);
+    } catch (error) {
+        definirEstadoArmazenamento(
+            `Não foi possível solicitar armazenamento persistente: ${error.message}`, true);
+    } finally {
+        botaoArmazenamento.disabled = false;
+    }
 }
 
 function obterTerminalSelecionado() {
@@ -454,7 +495,9 @@ terminalSelect.addEventListener("change", selecionarTerminal);
 formaPagamento.addEventListener("change", atualizarFormasPagamento);
 botaoAdicionarPagamento.addEventListener("click", adicionarPagamento);
 botaoFinalizar.addEventListener("click", finalizarVenda);
+botaoArmazenamento.addEventListener("click", solicitarProtecaoArmazenamento);
 
+void atualizarEstadoArmazenamento();
 try {
     await carregarTerminais();
 } catch (error) {

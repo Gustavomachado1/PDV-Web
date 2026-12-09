@@ -56,7 +56,7 @@ else
         <section class="card mb-4 border-info">
             <div class="card-body">
                 <h2 class="h5">Catálogo para uso offline</h2>
-                <p class="mb-2">Salve neste navegador o catálogo e a concessão do caixa, válidos por até 8 horas. Ao reconectar, sincronize as vendas pendentes por este mesmo caixa; divergências de preço e estoque negativo serão auditados.</p>
+                <p class="mb-2">Salve neste navegador o catálogo e a concessão do caixa, válidos por até 8 horas. Ao reconectar, sincronize as vendas desta operação. Vendas que ficaram pendentes após o fechamento podem ser reconciliadas em outra operação aberta, com autorização gerencial.</p>
                 <button class="btn btn-outline-primary" @onclick="PrepararCatalogoOfflineAsync" disabled="@_preparandoCatalogo">
                     @(_preparandoCatalogo ? "Preparando dados offline..." : "Preparar dados offline")
                 </button>
@@ -104,6 +104,85 @@ else
                 {
                     <p class="small text-muted mt-1 mb-0" role="status">@_sincronizacaoOfflineStatus</p>
                 }
+                <div class="border-top mt-3 pt-3">
+                    <h3 class="h6">Reconciliar vendas de caixa fechado</h3>
+                    <p class="small text-muted">
+                        A reconciliação registra a venda na operação aberta selecionada, sem reabrir nem alterar o fechamento original.
+                        Os valores passam a compor o fechamento da operação de destino. Confirme a conferência física e informe uma justificativa.
+                    </p>
+                    <button class="btn btn-outline-secondary" @onclick="CarregarPendenciasReconciliacaoAsync"
+                        disabled="@_carregandoPendenciasReconciliacao">
+                        @(_carregandoPendenciasReconciliacao ? "Consultando..." : "Consultar pendências desta filial")
+                    </button>
+                    @if (_pendenciasReconciliacaoCarregadas)
+                    {
+                        var pendenciasReconciliaveis = PendenciasReconciliaveis;
+                        @if (pendenciasReconciliaveis.Count == 0)
+                        {
+                            <p class="small text-muted mt-2 mb-0">Nenhuma venda de outra operação foi encontrada neste navegador.</p>
+                        }
+                        else
+                        {
+                            <ul class="list-group mt-2">
+                                @foreach (var venda in pendenciasReconciliaveis)
+                                {
+                                    <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
+                                        <span>
+                                            <strong>@FormatarMoeda(venda.Total)</strong>
+                                            <small class="d-block text-muted">
+                                                Caixa @venda.CaixaId / operação @venda.OperacaoId —
+                                                @venda.CriadaEmUtc.ToLocalTime().ToString("g", CulturaBrasileira)
+                                            </small>
+                                        </span>
+                                        <button class="btn btn-sm btn-outline-warning"
+                                            @onclick="() => SelecionarVendaParaReconciliacao(venda.Id)"
+                                            disabled="@_reconciliandoOffline">
+                                            Selecionar
+                                        </button>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    }
+                    @if (VendaSelecionadaParaReconciliacao is { } vendaSelecionada)
+                    {
+                        <div class="row g-2 align-items-end mt-2">
+                            <div class="col-sm-3">
+                                <label class="form-label" for="gerente-reconciliacao-login">Login do gerente</label>
+                                <input id="gerente-reconciliacao-login" class="form-control" autocomplete="off"
+                                    @bind="_gerenteLoginReconciliacao" disabled="@_reconciliandoOffline" />
+                            </div>
+                            <div class="col-sm-2">
+                                <label class="form-label" for="gerente-reconciliacao-pin">PIN</label>
+                                <input id="gerente-reconciliacao-pin" class="form-control" type="password"
+                                    inputmode="numeric" autocomplete="off" @bind="_gerentePinReconciliacao"
+                                    disabled="@_reconciliandoOffline" />
+                            </div>
+                            <div class="col-sm-2">
+                                <label class="form-label" for="gerente-reconciliacao-senha">Ou senha</label>
+                                <input id="gerente-reconciliacao-senha" class="form-control" type="password"
+                                    autocomplete="new-password" @bind="_gerenteSenhaReconciliacao"
+                                    disabled="@_reconciliandoOffline" />
+                            </div>
+                            <div class="col-sm-3">
+                                <label class="form-label" for="gerente-reconciliacao-justificativa">Justificativa</label>
+                                <input id="gerente-reconciliacao-justificativa" class="form-control" maxlength="500"
+                                    @bind="_justificativaReconciliacao" disabled="@_reconciliandoOffline" />
+                            </div>
+                            <div class="col-sm-2">
+                                <button class="btn btn-warning w-100"
+                                    @onclick="() => ConfirmarReconciliacaoOfflineAsync(vendaSelecionada.Id)"
+                                    disabled="@_reconciliandoOffline">
+                                    @(_reconciliandoOffline ? "Reconciliando..." : "Autorizar")
+                                </button>
+                            </div>
+                        </div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_reconciliacaoOfflineStatus))
+                    {
+                        <p class="small text-muted mt-2 mb-0" role="status">@_reconciliacaoOfflineStatus</p>
+                    }
+                </div>
             </div>
         </section>
 
@@ -455,13 +534,23 @@ else
     private bool _preparandoCatalogo;
     private bool _emitindoAutorizacaoGerencialOffline;
     private bool _sincronizandoOffline;
+    private bool _carregandoPendenciasReconciliacao;
+    private bool _pendenciasReconciliacaoCarregadas;
+    private bool _reconciliandoOffline;
     private bool _catalogoStatusCarregado;
+    private IReadOnlyList<OfflineSaleQueueEntry> _pendenciasOfflineFilial = [];
     private string? _catalogoOfflineStatus;
     private string? _autorizacaoOfflineStatus;
     private string? _sincronizacaoOfflineStatus;
+    private string? _reconciliacaoOfflineStatus;
     private string _gerenteLoginOffline = "";
     private string _gerentePinOffline = "";
     private string _gerenteSenhaOffline = "";
+    private string _gerenteLoginReconciliacao = "";
+    private string _gerentePinReconciliacao = "";
+    private string _gerenteSenhaReconciliacao = "";
+    private string _justificativaReconciliacao = "";
+    private Guid? _vendaOfflineSelecionadaParaReconciliacao;
     private PdvApiClient.FinalizacaoDto? _comprovante;
     private readonly List<PagamentoEditavel> _pagamentos = [new() { Forma = 1, Valor = 0m }];
     private string? _erro;
@@ -479,6 +568,23 @@ else
     private PdvApiClient.ClienteDto? ClienteSelecionado =>
         _clienteVendaId is Guid clienteId
             ? _clientes.SingleOrDefault(x => x.Id == clienteId)
+            : null;
+    private IReadOnlyList<OfflineSaleQueueEntry> PendenciasReconciliaveis
+    {
+        get
+        {
+            var operacaoDestino = _operacoes.FirstOrDefault(x => x.CaixaId == _caixaId);
+            return operacaoDestino is null
+                ? []
+                : _pendenciasOfflineFilial
+                    .Where(x => x.FilialId == operacaoDestino.FilialId &&
+                        !_operacoes.Any(operacao => operacao.OperacaoId == x.OperacaoId))
+                    .ToArray();
+        }
+    }
+    private OfflineSaleQueueEntry? VendaSelecionadaParaReconciliacao =>
+        _vendaOfflineSelecionadaParaReconciliacao is Guid id
+            ? PendenciasReconciliaveis.SingleOrDefault(x => x.Id == id)
             : null;
 
     protected override async Task OnInitializedAsync()
@@ -509,6 +615,10 @@ else
         _pesquisou = false;
         _erro = null;
         _catalogoStatusCarregado = false;
+        _pendenciasReconciliacaoCarregadas = false;
+        _pendenciasOfflineFilial = [];
+        _vendaOfflineSelecionadaParaReconciliacao = null;
+        _reconciliacaoOfflineStatus = null;
         return SelecionarCaixaEAtualizarCacheAsync();
     }
 
@@ -767,6 +877,109 @@ else
             if (modulo is not null)
                 await modulo.DisposeAsync();
             _sincronizandoOffline = false;
+        }
+    }
+
+    private async Task CarregarPendenciasReconciliacaoAsync()
+    {
+        var operacaoDestino = _operacoes.FirstOrDefault(x => x.CaixaId == _caixaId);
+        if (operacaoDestino is null)
+            return;
+
+        _erro = null;
+        _reconciliacaoOfflineStatus = null;
+        _carregandoPendenciasReconciliacao = true;
+        IJSObjectReference? modulo = null;
+        try
+        {
+            modulo = await JS.InvokeAsync<IJSObjectReference>("import", "./js/offlineCatalogStore.js");
+            _pendenciasOfflineFilial = await modulo.InvokeAsync<OfflineSaleQueueEntry[]>(
+                "listarVendasPendentesFilial", operacaoDestino.FilialId.ToString("D"));
+            _vendaOfflineSelecionadaParaReconciliacao = null;
+            _pendenciasReconciliacaoCarregadas = true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or
+            UnauthorizedAccessException or JSException or OperationCanceledException)
+        {
+            _erro = $"Não foi possível consultar as vendas offline pendentes: {ex.Message}";
+        }
+        finally
+        {
+            if (modulo is not null)
+                await modulo.DisposeAsync();
+            _carregandoPendenciasReconciliacao = false;
+        }
+    }
+
+    private void SelecionarVendaParaReconciliacao(Guid vendaId)
+    {
+        _erro = null;
+        _reconciliacaoOfflineStatus = null;
+        _vendaOfflineSelecionadaParaReconciliacao = vendaId;
+        _gerenteLoginReconciliacao = "";
+        _gerentePinReconciliacao = "";
+        _gerenteSenhaReconciliacao = "";
+        _justificativaReconciliacao = "";
+    }
+
+    private async Task ConfirmarReconciliacaoOfflineAsync(Guid vendaId)
+    {
+        var venda = PendenciasReconciliaveis.SingleOrDefault(x => x.Id == vendaId);
+        var operacaoDestino = _operacoes.FirstOrDefault(x => x.CaixaId == _caixaId);
+        var temPin = !string.IsNullOrWhiteSpace(_gerentePinReconciliacao);
+        var temSenha = !string.IsNullOrWhiteSpace(_gerenteSenhaReconciliacao);
+        if (venda is null || operacaoDestino is null)
+            return;
+        if (string.IsNullOrWhiteSpace(_gerenteLoginReconciliacao) || temPin == temSenha ||
+            string.IsNullOrWhiteSpace(_justificativaReconciliacao))
+        {
+            _erro = "Informe login e exatamente um PIN ou senha do gerente, além da justificativa.";
+            return;
+        }
+
+        _erro = null;
+        _reconciliacaoOfflineStatus = null;
+        _reconciliandoOffline = true;
+        IJSObjectReference? modulo = null;
+        try
+        {
+            var resultado = await ApiPdv.ReconciliarVendaOfflineAsync(
+                operacaoDestino.CaixaId,
+                new PdvApiClient.ReconciliarVendaOfflineRequest(
+                    venda,
+                    operacaoDestino.OperacaoId,
+                    _gerenteLoginReconciliacao,
+                    _gerentePinReconciliacao,
+                    _gerenteSenhaReconciliacao,
+                    _justificativaReconciliacao.Trim()));
+            if (resultado.VendaId != venda.Id)
+                throw new InvalidOperationException("A API confirmou um identificador de venda diferente.");
+
+            modulo = await JS.InvokeAsync<IJSObjectReference>("import", "./js/offlineCatalogStore.js");
+            await modulo.InvokeVoidAsync(
+                "confirmarVendaSincronizada", venda.Id, resultado.VendaId, resultado.SincronizadaEmUtc);
+            _pendenciasOfflineFilial = _pendenciasOfflineFilial
+                .Where(x => x.Id != venda.Id).ToArray();
+            _vendaOfflineSelecionadaParaReconciliacao = null;
+            _reconciliacaoOfflineStatus =
+                $"Venda de {FormatarMoeda(resultado.Total)} reconciliada na operação {operacaoDestino.OperacaoId}. " +
+                $"Divergências de preço: {resultado.DivergenciasPreco.Count}; " +
+                $"itens com saldo negativo: {resultado.EstoquesNegativos.Count}.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or
+            UnauthorizedAccessException or JSException or OperationCanceledException)
+        {
+            _erro = $"Não foi possível reconciliar a venda offline: {ex.Message}";
+        }
+        finally
+        {
+            _gerenteLoginReconciliacao = "";
+            _gerentePinReconciliacao = "";
+            _gerenteSenhaReconciliacao = "";
+            _justificativaReconciliacao = "";
+            if (modulo is not null)
+                await modulo.DisposeAsync();
+            _reconciliandoOffline = false;
         }
     }
 

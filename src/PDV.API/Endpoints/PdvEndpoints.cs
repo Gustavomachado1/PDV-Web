@@ -48,6 +48,15 @@ public static class PdvEndpoints
             return await ExecutarAsync(async () =>
                 Results.Ok(await pdv.SincronizarVendaOfflineAsync(caixaId, request, ct)));
         });
+        grupo.MapPost("/caixas/{caixaId:guid}/vendas-offline/reconciliar", async (
+            Guid caixaId, ReconciliarVendaOfflinePdvRequest request,
+            HttpContext http, PdvService pdv, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            http.Response.Headers.Pragma = "no-cache";
+            return await ExecutarAsync(async () =>
+                Results.Ok(await pdv.ReconciliarVendaOfflineAsync(caixaId, request, ct)));
+        });
         grupo.MapGet("/caixas/{caixaId:guid}/carrinho", async (
             Guid caixaId, PdvService pdv, CancellationToken ct) =>
             await ExecutarAsync(async () => Results.Ok(await pdv.ObterCarrinhoAsync(caixaId, ct))));

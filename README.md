@@ -45,7 +45,7 @@ O desenvolvimento seguirá o escopo aprovado para o MVP, mantendo funcionalidade
 | GitHub Copilot | Assistência ao desenvolvimento |
 | ChatGPT | Apoio à arquitetura, requisitos, documentação e revisão |
 
-A frente de caixa offline usa uma PWA no navegador. O catálogo e a concessão vinculada ao snapshot são protegidos por provas emitidas pelo servidor; vendas locais ficam em fila persistente e podem ser sincronizadas pela tela online do mesmo caixa. O servidor preserva o preço assinado, registra divergências e saldo negativo, e rejeita reenvios divergentes. Antes de desconectar, um gerente com permissão para fechar caixa pode pré-autorizar uma única venda adicional de até R$ 500; a autorização protegida fica vinculada à operação, ao operador e ao snapshot, sem armazenar credenciais. A operação segue experimental: a sincronização exige a operação original ainda aberta, proteção contra perda do armazenamento local continua pendente, e as chaves de Data Protection precisam de armazenamento durável antes de produção.
+A frente de caixa offline usa uma PWA no navegador. O catálogo e a concessão vinculada ao snapshot são protegidos por provas emitidas pelo servidor; vendas locais ficam em fila persistente e podem ser sincronizadas pela tela online do mesmo caixa. O servidor preserva o preço assinado, registra divergências e saldo negativo, e rejeita reenvios divergentes. Antes de desconectar, um gerente com permissão para fechar caixa pode pré-autorizar uma única venda adicional de até R$ 500; a autorização protegida fica vinculada à operação, ao operador e ao snapshot, sem armazenar credenciais. A PWA permite solicitar armazenamento persistente ao navegador para reduzir a remoção automática dos dados; isso não substitui backup nem protege contra limpeza manual. A operação segue experimental: a sincronização exige a operação original ainda aberta, a recuperação dos dados locais e a homologação ponta a ponta continuam pendentes, e as chaves de Data Protection precisam de armazenamento durável antes de produção.
 
 ## 3. Arquitetura da solução
 
@@ -220,7 +220,7 @@ O armazenamento de tickets de autenticação da interface web é mantido em mem�
 | 2 | Produtos, cadastros e estoque | Parcialmente implementada; catálogo, estoque, inventário, condições comerciais por filial e consulta de produtos no PDV disponíveis |
 | 3 | Gestão de caixa e relatórios | Caixa, movimentações, fechamento, histórico e relatórios básicos implementados |
 | 4 | Clientes, devoluções e créditos | Cadastro/histórico, devoluções parciais, créditos e fluxo base de vales-troca implementados; controles adicionais do escopo ainda pendentes |
-| 5 | Operação offline | Shell PWA, snapshot e concessão assinados, fila persistente, endpoint de sincronização e envio pela tela online implementados. O servidor aplica os limites por operação, preserva o preço e audita divergências/estoque negativo; replays idênticos são idempotentes. Autorização gerencial offline, tratamento de vendas após fechamento, proteção do armazenamento local e homologação ponta a ponta permanecem pendentes. Nenhuma migration foi necessária ou aplicada nesta etapa. |
+| 5 | Operação offline | Shell PWA, snapshot e concessão assinados, fila persistente, endpoint de sincronização e envio pela tela online implementados. O servidor aplica os limites por operação, preserva o preço e audita divergências/estoque negativo; replays idênticos são idempotentes. A autorização gerencial offline permite uma venda extra de até R$ 500 por operação e é auditada na sincronização. Vendas pendentes de operação fechada podem ser reconciliadas em outra operação aberta da mesma filial, com autorização gerencial e justificativa, sem alterar o fechamento original. A PWA permite solicitar armazenamento persistente ao navegador para reduzir a remoção automática dos dados; isso não substitui backup nem protege contra limpeza manual. Permanecem pendentes a recuperação/backup local e a homologação ponta a ponta. Nenhuma migration foi necessária ou aplicada nesta etapa. |
 | 6 | Recursos complementares, IA, assinaturas e notificações | Planejada |
 
 A implementação seguirá a sequência estabelecida no documento oficial de Escopo do MVP.
@@ -231,7 +231,7 @@ A implementação seguirá a sequência estabelecida no documento oficial de Esc
 2. Completar os controles de vales-troca previstos no escopo, incluindo abrangência configurável por filial/rede, consulta por cliente e limite de tentativas.
 3. Implementar os itens restantes de produtos e caixa, como preparação fiscal, promoções, transferências entre caixas, troca de operador e fechamento às cegas.
 4. Restringir UPDATE e DELETE na tabela de auditoria também por meio das permissões do banco de dados.
-5. Implementar a autorização gerencial previamente sincronizada, definir a reconciliação de vendas que permaneçam pendentes após o fechamento do caixa e completar os controles de proteção/recuperação do armazenamento local.
+5. Implementar backup/recuperação do armazenamento local e homologar ponta a ponta a venda offline, a sincronização, a exceção gerencial e a reconciliação após fechamento.
 
 ## 9. Documentação oficial
 

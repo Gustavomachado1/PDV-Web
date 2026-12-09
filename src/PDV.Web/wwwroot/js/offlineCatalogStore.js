@@ -1,5 +1,5 @@
 const DATABASE_NAME = "pdv-offline";
-const DATABASE_VERSION = 3;
+const DATABASE_VERSION = 4;
 const METADATA_STORE = "catalogMetadata";
 const PRODUCTS_STORE = "catalogProducts";
 const PENDING_SALES_STORE = "pendingSales";
@@ -18,10 +18,13 @@ function openDatabase() {
                 products.createIndex("scope", "scope");
                 products.createIndex("scopeSnapshot", ["scope", "snapshotId"]);
             }
-            if (!database.objectStoreNames.contains(PENDING_SALES_STORE)) {
-                const pendingSales = database.createObjectStore(PENDING_SALES_STORE, { keyPath: "id" });
+            const pendingSales = database.objectStoreNames.contains(PENDING_SALES_STORE)
+                ? request.transaction.objectStore(PENDING_SALES_STORE)
+                : database.createObjectStore(PENDING_SALES_STORE, { keyPath: "id" });
+            if (!pendingSales.indexNames.contains("scope"))
                 pendingSales.createIndex("scope", "scope");
-            }
+            if (!pendingSales.indexNames.contains("filialId"))
+                pendingSales.createIndex("filialId", "filialId");
             if (!database.objectStoreNames.contains(SYNCED_SALES_STORE)) {
                 const syncedSales = database.createObjectStore(SYNCED_SALES_STORE, { keyPath: "id" });
                 syncedSales.createIndex("scope", "scope");
@@ -33,6 +36,26 @@ function openDatabase() {
         request.onerror = () => reject(request.error);
         request.onblocked = () => reject(new Error("O armazenamento do catálogo está bloqueado por outra aba."));
     });
+}
+
+export async function verificarArmazenamentoPersistente() {
+    const storage = globalThis.navigator?.storage;
+    if (!storage || typeof storage.persisted !== "function" ||
+        typeof storage.persist !== "function")
+        return { disponivel: false, persistente: false };
+
+    return { disponivel: true, persistente: await storage.persisted() };
+}
+
+export async function solicitarArmazenamentoPersistente() {
+    const estado = await verificarArmazenamentoPersistente();
+    if (!estado.disponivel || estado.persistente)
+        return estado;
+
+    return {
+        disponivel: true,
+        persistente: await globalThis.navigator.storage.persist()
+    };
 }
 
 function normalizeOfflineAuthorization(scope, authorization) {
@@ -445,6 +468,28 @@ export async function listarVendasPendentes(scope) {
         });
         await complete;
         return sales.sort((left, right) => left.criadaEmUtc.localeCompare(right.criadaEmUtc));
+    } finally {
+        database.close();
+    }
+}
+
+export async function listarVendasPendentesFilial(filialId) {
+    if (!guidString(filialId))
+        throw new TypeError("A filial para consulta das vendas pendentes é inválida.");
+
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction(PENDING_SALES_STORE, "readonly");
+        const complete = transactionComplete(transaction);
+        const request = transaction.objectStore(PENDING_SALES_STORE)
+            .index("filialId").getAll(filialId);
+        const sales = await new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+        await complete;
+        return sales.map(normalizePendingSale)
+            .sort((left, right) => left.criadaEmUtc.localeCompare(right.criadaEmUtc));
     } finally {
         database.close();
     }
