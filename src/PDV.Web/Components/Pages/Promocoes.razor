@@ -1,0 +1,355 @@
+@page "/promocoes"
+@attribute [Authorize]
+@using System.Globalization
+@using PDV.Web.Autenticacao
+@inject PromocaoApiClient PromocaoApi
+@inject ComercialApiClient ComercialApi
+@inject CatalogoApiClient CatalogoApi
+
+<PageTitle>Promoções e Descontos | PDV Web</PageTitle>
+
+<h1 class="mb-4">Promoções e Descontos</h1>
+
+@if (_erro is not null)
+{
+    <div class="alert alert-danger" role="alert">@_erro</div>
+}
+@if (_aviso is not null)
+{
+    <div class="alert alert-success" role="status">@_aviso</div>
+}
+
+<div class="row g-4">
+    <div class="col-lg-5">
+        <section class="card shadow-sm">
+            <div class="card-body">
+                <h2 class="h5 mb-3">@(_form.Id is null ? "Nova promoção" : "Editar promoção")</h2>
+                <EditForm Model="_form" OnValidSubmit="SalvarAsync">
+                    <div class="mb-3">
+                        <label class="form-label" for="promo-nome">Nome da promoção</label>
+                        <InputText id="promo-nome" class="form-control" @bind-Value="_form.Nome" maxlength="150" placeholder="Ex: Black Friday / Desconto de Verão" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label" for="promo-filial">Filial (Opcional - Válido para todas se vazio)</label>
+                        <InputSelect id="promo-filial" class="form-select" @bind-Value="_form.FilialIdString">
+                            <option value="">Todas as filiais (Geral)</option>
+                            @foreach (var f in _filiais)
+                            {
+                                <option value="@f.Id">@f.Codigo — @f.Nome</option>
+                            }
+                        </InputSelect>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label" for="promo-tipo">Tipo de desconto</label>
+                            <InputSelect id="promo-tipo" class="form-select" @bind-Value="_form.TipoDesconto">
+                                <option value="@TipoDescontoPromocao.Percentual">Percentual (%)</option>
+                                <option value="@TipoDescontoPromocao.ValorFixo">Valor Fixo (R$)</option>
+                            </InputSelect>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="promo-valor">Valor</label>
+                            <InputNumber id="promo-valor" class="form-control" step="0.01" min="0.01" @bind-Value="_form.ValorDesconto" />
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label" for="promo-inicio">Início</label>
+                            <input id="promo-inicio" type="datetime-local" class="form-control" @bind="_dataInicioLocal" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="promo-fim">Término</label>
+                            <input id="promo-fim" type="datetime-local" class="form-control" @bind="_dataFimLocal" />
+                        </div>
+                    </div>
+
+                    <div class="form-check mb-3">
+                        <InputCheckbox id="promo-ativa" class="form-check-input" @bind-Value="_form.Ativa" />
+                        <label class="form-check-label" for="promo-ativa">Promoção ativa</label>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Produtos vinculados (Opcional — se vazio, aplica para todos ou por categoria)</label>
+                        <div class="border rounded p-2" style="max-height: 150px; overflow-y: auto;">
+                            @foreach (var p in _produtosCatalogo)
+                            {
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" id="prod-@p.Id"
+                                           checked="@_form.ProdutoIds.Contains(p.Id)"
+                                           @onchange="e => ToggleProduto(p.Id, (bool)(e.Value ?? false))" />
+                                    <label class="form-check-label" for="prod-@p.Id">@p.Descricao</label>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Categorias vinculadas (Opcional)</label>
+                        <div class="border rounded p-2" style="max-height: 120px; overflow-y: auto;">
+                            @foreach (var c in _categoriasCatalogo)
+                            {
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" id="cat-@c.Id"
+                                           checked="@_form.CategoriaIds.Contains(c.Id)"
+                                           @onchange="e => ToggleCategoria(c.Id, (bool)(e.Value ?? false))" />
+                                    <label class="form-check-label" for="cat-@c.Id">@c.Nome</label>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <button class="btn btn-primary me-2" type="submit" disabled="@_salvando">
+                        @(_salvando ? "Salvando..." : "Salvar promoção")
+                    </button>
+                    @if (_form.Id is not null)
+                    {
+                        <button type="button" class="btn btn-outline-secondary" @onclick="Novo">Cancelar edição</button>
+                    }
+                </EditForm>
+            </div>
+        </section>
+    </div>
+
+    <div class="col-lg-7">
+        <section class="card shadow-sm">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h2 class="h5 mb-0">Promoções cadastradas</h2>
+                    <div style="width: 200px;">
+                        <InputSelect class="form-select form-select-sm" @bind-Value="_filtroFilialId" @bind-Value:after="CarregarAsync">
+                            <option value="">Todas as filiais</option>
+                            @foreach (var f in _filiais)
+                            {
+                                <option value="@f.Id">@f.Codigo — @f.Nome</option>
+                            }
+                        </InputSelect>
+                    </div>
+                </div>
+
+                @if (_carregando)
+                {
+                    <p class="text-muted">Carregando promoções...</p>
+                }
+                else if (_promocoes.Count == 0)
+                {
+                    <p class="text-muted">Nenhuma promoção encontrada.</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle">
+                            <thead>
+                                <tr>
+                                    <th>Nome</th>
+                                    <th>Desconto</th>
+                                    <th>Vigência</th>
+                                    <th>Status</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var p in _promocoes)
+                                {
+                                    <tr @key="p.Id">
+                                        <td>
+                                            <strong>@p.Nome</strong>
+                                            <br />
+                                            <small class="text-muted">
+                                                @(p.FilialId is null ? "Geral (Todas as filiais)" : "Filial específica")
+                                                | Prod: @p.ProdutoIds.Count | Cat: @p.CategoriaIds.Count
+                                            </small>
+                                        </td>
+                                        <td>
+                                            @(p.TipoDesconto == TipoDescontoPromocao.Percentual ? $"{p.ValorDesconto:N2}%" : p.ValorDesconto.ToString("C"))
+                                        </td>
+                                        <td>
+                                            <small>
+                                                @p.DataInicioUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm")<br />
+                                                até @p.DataFimUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm")
+                                            </small>
+                                        </td>
+                                        <td>
+                                            @if (p.Ativa)
+                                            {
+                                                <span class="badge bg-success">Ativa</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="badge bg-secondary">Inativa</span>
+                                            }
+                                        </td>
+                                        <td class="text-end">
+                                            <button class="btn btn-sm btn-outline-primary me-1" @onclick="() => Editar(p)">Editar</button>
+                                            <button class="btn btn-sm btn-outline-danger" @onclick="() => RemoverAsync(p.Id)">Excluir</button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </section>
+    </div>
+</div>
+
+@code {
+    private IReadOnlyList<ComercialApiClient.FilialDto> _filiais = [];
+    private IReadOnlyList<CatalogoApiClient.ProdutoDto> _produtosCatalogo = [];
+    private IReadOnlyList<CatalogoApiClient.CategoriaDto> _categoriasCatalogo = [];
+    private IReadOnlyList<PromocaoDto> _promocoes = [];
+    private PromocaoForm _form = new();
+    private Guid? _filtroFilialId;
+    private DateTime _dataInicioLocal = DateTime.Now;
+    private DateTime _dataFimLocal = DateTime.Now.AddDays(30);
+    private bool _carregando = true;
+    private bool _salvando;
+    private string? _erro;
+    private string? _aviso;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _filiais = await ComercialApi.ListarFiliaisAsync();
+            _produtosCatalogo = await CatalogoApi.ListarProdutosAsync(null);
+            _categoriasCatalogo = await CatalogoApi.ListarCategoriasAsync();
+            await CarregarAsync();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = ex.Message;
+        }
+        finally
+        {
+            _carregando = false;
+        }
+    }
+
+    private async Task CarregarAsync()
+    {
+        try
+        {
+            _promocoes = await PromocaoApi.ListarAsync(_filtroFilialId);
+            _erro = null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = ex.Message;
+        }
+    }
+
+    private void ToggleProduto(Guid produtoId, bool marcado)
+    {
+        if (marcado && !_form.ProdutoIds.Contains(produtoId))
+            _form.ProdutoIds.Add(produtoId);
+        else if (!marcado)
+            _form.ProdutoIds.Remove(produtoId);
+    }
+
+    private void ToggleCategoria(Guid categoriaId, bool marcado)
+    {
+        if (marcado && !_form.CategoriaIds.Contains(categoriaId))
+            _form.CategoriaIds.Add(categoriaId);
+        else if (!marcado)
+            _form.CategoriaIds.Remove(categoriaId);
+    }
+
+    private async Task SalvarAsync()
+    {
+        _salvando = true;
+        _erro = _aviso = null;
+        try
+        {
+            Guid? filialId = string.IsNullOrWhiteSpace(_form.FilialIdString) ? null : Guid.Parse(_form.FilialIdString);
+            var request = new SalvarPromocaoRequest(
+                filialId,
+                _form.Nome,
+                _form.TipoDesconto,
+                _form.ValorDesconto,
+                _dataInicioLocal.ToUniversalTime(),
+                _dataFimLocal.ToUniversalTime(),
+                _form.Ativa,
+                _form.ProdutoIds,
+                _form.CategoriaIds);
+
+            if (_form.Id is null)
+            {
+                await PromocaoApi.CriarAsync(request);
+                _aviso = "Promoção criada com sucesso.";
+            }
+            else
+            {
+                await PromocaoApi.AtualizarAsync(_form.Id.Value, request);
+                _aviso = "Promoção atualizada com sucesso.";
+            }
+
+            Novo();
+            await CarregarAsync();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = ex.Message;
+        }
+        finally
+        {
+            _salvando = false;
+        }
+    }
+
+    private void Editar(PromocaoDto p)
+    {
+        _form = new PromocaoForm
+        {
+            Id = p.Id,
+            FilialIdString = p.FilialId?.ToString() ?? "",
+            Nome = p.Nome,
+            TipoDesconto = p.TipoDesconto,
+            ValorDesconto = p.ValorDesconto,
+            Ativa = p.Ativa,
+            ProdutoIds = [.. p.ProdutoIds],
+            CategoriaIds = [.. p.CategoriaIds]
+        };
+        _dataInicioLocal = p.DataInicioUtc.ToLocalTime();
+        _dataFimLocal = p.DataFimUtc.ToLocalTime();
+        _erro = _aviso = null;
+    }
+
+    private void Novo()
+    {
+        _form = new PromocaoForm();
+        _dataInicioLocal = DateTime.Now;
+        _dataFimLocal = DateTime.Now.AddDays(30);
+    }
+
+    private async Task RemoverAsync(Guid id)
+    {
+        _erro = _aviso = null;
+        try
+        {
+            await PromocaoApi.RemoverAsync(id);
+            _aviso = "Promoção removida com sucesso.";
+            if (_form.Id == id) Novo();
+            await CarregarAsync();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = ex.Message;
+        }
+    }
+
+    private sealed class PromocaoForm
+    {
+        public Guid? Id { get; set; }
+        public string FilialIdString { get; set; } = "";
+        public string Nome { get; set; } = "";
+        public TipoDescontoPromocao TipoDesconto { get; set; } = TipoDescontoPromocao.Percentual;
+        public decimal ValorDesconto { get; set; } = 10.0m;
+        public bool Ativa { get; set; } = true;
+        public List<Guid> ProdutoIds { get; set; } = [];
+        public List<Guid> CategoriaIds { get; set; } = [];
+    }
+}
