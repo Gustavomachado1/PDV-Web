@@ -513,6 +513,43 @@ public class DevolucaoServiceTests
         return new ContextoTeste(db, usuario, venda, itemVenda, motivo, operacaoAberta, service);
     }
 
+    [Fact]
+    public async Task ValeTrocaServicePermiteListarPorClienteEConsultaComLimiteDeTentativas()
+    {
+        await using var contexto = await CriarContextoAsync(permiteAposFechamento: true);
+        var clienteId = Guid.NewGuid();
+        var valeService = new ValeTrocaService(contexto.Db);
+
+        var vale = new ValeTroca
+        {
+            EmpresaId = contexto.Venda.EmpresaId,
+            FilialEmissaoId = contexto.Venda.FilialId,
+            DevolucaoVendaId = Guid.NewGuid(),
+            ClienteId = clienteId,
+            Codigo = "9999888877776666",
+            Saldo = 50m,
+            EmitidoEmUtc = DateTime.UtcNow,
+            ValidoAteUtc = DateTime.UtcNow.AddDays(30),
+            Situacao = SituacaoValeTroca.Disponivel
+        };
+        contexto.Db.ValesTroca.Add(vale);
+        await contexto.Db.SaveChangesAsync();
+
+        var valesCliente = await valeService.ListarPorClienteAsync(clienteId, CancellationToken.None);
+        var valesDto = Assert.Single(valesCliente);
+        Assert.Equal("9999888877776666", valesDto.Codigo);
+
+        for (var i = 0; i < 5; i++)
+        {
+            await Assert.ThrowsAsync<PdvException>(() =>
+                valeService.ConsultarAsync("0000000000000000", null, CancellationToken.None));
+        }
+
+        var ex = await Assert.ThrowsAsync<PdvException>(() =>
+            valeService.ConsultarAsync("0000000000000000", null, CancellationToken.None));
+        Assert.Equal(409, ex.StatusCode);
+    }
+
     private sealed record ContextoTeste(
         PdvDbContext Db,
         Usuario Usuario,

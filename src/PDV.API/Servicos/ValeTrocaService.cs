@@ -1,12 +1,14 @@
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using PDV.Domain;
 using PDV.Infrastructure;
 
 namespace PDV.API.Servicos;
 
-public sealed class ValeTrocaService(PdvDbContext db)
+public sealed class ValeTrocaService(PdvDbContext db, IMemoryCache cache)
 {
+    public ValeTrocaService(PdvDbContext db) : this(db, new MemoryCache(new MemoryCacheOptions())) { }
     public async Task<ValeTroca> EmitirAsync(
         Guid empresaId, Guid filialId, Guid? clienteId, Guid devolucaoId,
         decimal valor, Guid usuarioId, DateTime emitidoEmUtc, CancellationToken ct)
@@ -54,12 +56,39 @@ public sealed class ValeTrocaService(PdvDbContext db)
         string? codigo, Guid? clienteId, CancellationToken ct)
     {
         var normalizado = NormalizarCodigo(codigo);
+        var cacheKey = $"vale_tentativas_{normalizado}";
+        var tentativas = cache.Get<int>(cacheKey);
+        if (tentativas >= 5)
+            throw PdvException.Conflito("O vale-troca está temporariamente bloqueado devido a excesso de tentativas inválidas.");
+
         var vale = await db.ValesTroca.AsNoTracking()
-            .SingleOrDefaultAsync(x => x.Codigo == normalizado, ct)
-            ?? throw PdvException.NaoEncontrado("Vale-troca não encontrado.");
+            .SingleOrDefaultAsync(x => x.Codigo == normalizado, ct);
+
+        if (vale is null)
+        {
+            cache.Set(cacheKey, tentativas + 1, TimeSpan.FromMinutes(15));
+            throw PdvException.NaoEncontrado("Vale-troca não encontrado.");
+        }
+
+        cache.Remove(cacheKey);
         ValidarDisponibilidade(vale, clienteId, DateTime.UtcNow);
         return new ValeTrocaConsultaDto(vale.Id, vale.Codigo, vale.Saldo,
             vale.EmitidoEmUtc, vale.ValidoAteUtc, vale.Situacao, vale.ClienteId);
+    }
+
+    public async Task<IReadOnlyList<ValeTrocaConsultaDto>> ListarPorClienteAsync(Guid clienteId, CancellationToken ct)
+    {
+        var agoraUtc = DateTime.UtcNow;
+        var vales = await db.ValesTroca.AsNoTracking()
+            .Where(x => x.ClienteId == clienteId &&
+                        x.ValidoAteUtc > agoraUtc &&
+                        (x.Situacao == SituacaoValeTroca.Disponivel || x.Situacao == SituacaoValeTroca.UtilizadoParcialmente) &&
+                        x.Saldo > 0m)
+            .OrderBy(x => x.ValidoAteUtc)
+            .ToListAsync(ct);
+
+        return vales.Select(v => new ValeTrocaConsultaDto(
+            v.Id, v.Codigo, v.Saldo, v.EmitidoEmUtc, v.ValidoAteUtc, v.Situacao, v.ClienteId)).ToArray();
     }
 
     public async Task<ValeTrocaUsoDto> UtilizarAsync(

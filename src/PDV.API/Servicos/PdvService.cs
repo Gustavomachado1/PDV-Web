@@ -1232,6 +1232,13 @@ public sealed class PdvService(
         return await valesTroca.ConsultarAsync(codigo, clienteId, ct);
     }
 
+    public async Task<IReadOnlyList<ValeTrocaConsultaDto>> ListarValesTrocaClienteAsync(
+        Guid caixaId, Guid clienteId, CancellationToken ct)
+    {
+        await ObterOperacaoAsync(caixaId, ct);
+        return await valesTroca.ListarPorClienteAsync(clienteId, ct);
+    }
+
     public async Task<IReadOnlyList<VendaSuspensaPdvDto>> ListarVendasSuspensasAsync(
         Guid caixaId, CancellationToken ct)
     {
