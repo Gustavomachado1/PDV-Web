@@ -1684,6 +1684,133 @@ namespace PDV.Infrastructure.Migrations
                     b.ToTable("Produtos");
                 });
 
+            modelBuilder.Entity("PDV.Domain.Promocao", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("Ativa")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("DataFimUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("DataInicioUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("FilialId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Nome")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<int>("TipoDesconto")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("ValorDesconto")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FilialId");
+
+                    b.HasIndex("EmpresaId", "Ativa", "DataInicioUtc", "DataFimUtc");
+
+                    b.ToTable("Promocoes");
+                });
+
+            modelBuilder.Entity("PDV.Domain.PromocaoCategoria", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CategoriaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PromocaoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("EmpresaId", "Id");
+
+                    b.HasIndex("EmpresaId", "CategoriaId");
+
+                    b.HasIndex("EmpresaId", "PromocaoId");
+
+                    b.HasIndex("PromocaoId", "CategoriaId")
+                        .IsUnique();
+
+                    b.ToTable("PromocoesCategorias");
+                });
+
+            modelBuilder.Entity("PDV.Domain.PromocaoProduto", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProdutoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PromocaoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("EmpresaId", "Id");
+
+                    b.HasIndex("EmpresaId", "ProdutoId");
+
+                    b.HasIndex("EmpresaId", "PromocaoId");
+
+                    b.HasIndex("PromocaoId", "ProdutoId")
+                        .IsUnique();
+
+                    b.ToTable("PromocoesProdutos");
+                });
+
             modelBuilder.Entity("PDV.Domain.RegistroAuditoria", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2536,6 +2663,58 @@ namespace PDV.Infrastructure.Migrations
                     b.Navigation("Subcategoria");
                 });
 
+            modelBuilder.Entity("PDV.Domain.Promocao", b =>
+                {
+                    b.HasOne("PDV.Domain.Filial", "Filial")
+                        .WithMany()
+                        .HasForeignKey("FilialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Filial");
+                });
+
+            modelBuilder.Entity("PDV.Domain.PromocaoCategoria", b =>
+                {
+                    b.HasOne("PDV.Domain.Categoria", "Categoria")
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "CategoriaId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PDV.Domain.Promocao", "Promocao")
+                        .WithMany("Categorias")
+                        .HasForeignKey("EmpresaId", "PromocaoId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Categoria");
+
+                    b.Navigation("Promocao");
+                });
+
+            modelBuilder.Entity("PDV.Domain.PromocaoProduto", b =>
+                {
+                    b.HasOne("PDV.Domain.Produto", "Produto")
+                        .WithMany()
+                        .HasForeignKey("EmpresaId", "ProdutoId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PDV.Domain.Promocao", "Promocao")
+                        .WithMany("Produtos")
+                        .HasForeignKey("EmpresaId", "PromocaoId")
+                        .HasPrincipalKey("EmpresaId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Produto");
+
+                    b.Navigation("Promocao");
+                });
+
             modelBuilder.Entity("PDV.Domain.SaldoEstoque", b =>
                 {
                     b.HasOne("PDV.Domain.Filial", "Filial")
@@ -2664,6 +2843,13 @@ namespace PDV.Infrastructure.Migrations
             modelBuilder.Entity("PDV.Domain.Produto", b =>
                 {
                     b.Navigation("CodigosBarras");
+                });
+
+            modelBuilder.Entity("PDV.Domain.Promocao", b =>
+                {
+                    b.Navigation("Categorias");
+
+                    b.Navigation("Produtos");
                 });
 
             modelBuilder.Entity("PDV.Domain.Subcategoria", b =>

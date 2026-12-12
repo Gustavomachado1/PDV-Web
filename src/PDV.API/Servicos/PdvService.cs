@@ -799,12 +799,13 @@ public sealed class PdvService(
             .SingleOrDefaultAsync(ct)
             ?? throw PdvException.NaoEncontrado("O produto não está disponível para venda.");
         ValidarQuantidade(request.Quantidade, produto.Pesavel, produto.PrecisaoQuantidade);
-        var preco = await db.CondicoesComerciaisProdutos.AsNoTracking()
+        var precoBase = await db.CondicoesComerciaisProdutos.AsNoTracking()
             .Where(x => x.FilialId == operacao.FilialId && x.ProdutoId == produto.Id)
             .Select(x => x.PrecoVenda)
             .SingleOrDefaultAsync(ct);
-        if (preco is null || preco < 0 || (preco == 0 && !produto.Cortesia))
+        if (precoBase is null || precoBase < 0 || (precoBase == 0 && !produto.Cortesia))
             throw PdvException.Conflito("O produto precisa ter preço de venda maior que zero nesta filial.");
+        decimal precoEfetivo = await CalcularPrecoEfetivoAsync(operacao.FilialId, produto.Id, precoBase.Value, ct);
 
         var saldo = await db.SaldosEstoque.AsNoTracking()
             .Where(x => x.FilialId == operacao.FilialId && x.ProdutoId == produto.Id)
@@ -870,8 +871,8 @@ public sealed class PdvService(
             PrecisaoQuantidade = produto.PrecisaoQuantidade,
             Cortesia = produto.Cortesia,
             Quantidade = request.Quantidade,
-            PrecoUnitario = preco.Value,
-            Subtotal = decimal.Round(request.Quantidade * preco.Value, 2, MidpointRounding.AwayFromZero)
+            PrecoUnitario = precoEfetivo,
+            Subtotal = decimal.Round(request.Quantidade * precoEfetivo, 2, MidpointRounding.AwayFromZero)
         });
         await db.SaveChangesAsync(ct);
         await transacao.CommitAsync(ct);
@@ -1061,12 +1062,15 @@ public sealed class PdvService(
         {
             var atual = await db.Produtos.AsNoTracking().Where(x => x.Id == grupo.Key)
                 .Select(x => new { x.Status, x.UsoInterno }).SingleOrDefaultAsync(ct);
-            var precoAtual = await db.CondicoesComerciaisProdutos.AsNoTracking()
+            var precoBase = await db.CondicoesComerciaisProdutos.AsNoTracking()
                 .Where(x => x.FilialId == operacao.FilialId && x.ProdutoId == grupo.Key)
                 .Select(x => x.PrecoVenda).SingleOrDefaultAsync(ct);
-            if (atual is null || atual.Status != StatusProduto.Ativo || atual.UsoInterno ||
-                precoAtual is null || grupo.Any(i => i.PrecoUnitario != precoAtual))
-                throw PdvException.Conflito("Produto ou preço mudou desde a inclusão. Atualize o carrinho.");
+            if (atual is null || atual.Status != StatusProduto.Ativo || atual.UsoInterno || precoBase is null)
+                throw PdvException.Conflito("Produto indisponível ou sem preço configurado.");
+
+            decimal precoEfetivo = await CalcularPrecoEfetivoAsync(operacao.FilialId, grupo.Key, precoBase.Value, ct);
+            if (grupo.Any(i => i.PrecoUnitario != precoEfetivo))
+                throw PdvException.Conflito("Produto ou preço (com promoção) mudou desde a inclusão. Atualize o carrinho.");
         }
         var total = itens.Sum(x => x.Subtotal);
         if (request.Pagamentos.Sum(x => x.Valor) != total)
@@ -1376,6 +1380,77 @@ public sealed class PdvService(
             .Select(x => new { x.EmpresaId, x.PermiteEstoqueNegativo }).SingleAsync(ct);
         return filial.PermiteEstoqueNegativo ?? await db.Empresas.AsNoTracking()
             .Where(x => x.Id == filial.EmpresaId).Select(x => x.PermiteEstoqueNegativo).SingleAsync(ct);
+    }
+
+    private async Task<decimal> CalcularPrecoEfetivoAsync(Guid filialId, Guid produtoId, decimal precoBase, CancellationToken ct)
+    {
+        var agora = DateTime.UtcNow;
+        var empresaId = usuarioAtual.EmpresaId ?? Guid.Empty;
+        if (empresaId == Guid.Empty) return precoBase;
+
+        var promocoes = await db.Promocoes.AsNoTracking()
+            .Include(x => x.Produtos)
+            .Include(x => x.Categorias)
+            .Where(x => x.EmpresaId == empresaId &&
+                        x.Ativa &&
+                        x.DataInicioUtc <= agora &&
+                        x.DataFimUtc >= agora &&
+                        (x.FilialId == null || x.FilialId == filialId))
+            .ToListAsync(ct);
+
+        if (promocoes.Count == 0) return precoBase;
+
+        var produtoInfo = await db.Produtos.AsNoTracking()
+            .Where(x => x.Id == produtoId)
+            .Select(x => new { x.SubcategoriaId })
+            .SingleOrDefaultAsync(ct);
+
+        Guid? categoriaId = null;
+        if (produtoInfo is not null)
+        {
+            categoriaId = await db.Subcategorias.AsNoTracking()
+                .Where(x => x.Id == produtoInfo.SubcategoriaId)
+                .Select(x => (Guid?)x.CategoriaId)
+                .SingleOrDefaultAsync(ct);
+        }
+
+        decimal melhorPreco = precoBase;
+        bool encontrouPromocao = false;
+
+        foreach (var p in promocoes)
+        {
+            bool aplicavel = false;
+            bool temVinculos = p.Produtos.Count > 0 || p.Categorias.Count > 0;
+
+            if (!temVinculos)
+            {
+                aplicavel = true;
+            }
+            else
+            {
+                if (p.Produtos.Any(x => x.ProdutoId == produtoId))
+                    aplicavel = true;
+                if (categoriaId is Guid catId && p.Categorias.Any(x => x.CategoriaId == catId))
+                    aplicavel = true;
+            }
+
+            if (aplicavel)
+            {
+                decimal precoCalculado = p.TipoDesconto == TipoDescontoPromocao.Percentual
+                    ? decimal.Round(precoBase * (1m - p.ValorDesconto / 100m), 2, MidpointRounding.AwayFromZero)
+                    : decimal.Round(precoBase - p.ValorDesconto, 2, MidpointRounding.AwayFromZero);
+
+                if (precoCalculado < 0) precoCalculado = 0m;
+
+                if (!encontrouPromocao || precoCalculado < melhorPreco)
+                {
+                    melhorPreco = precoCalculado;
+                    encontrouPromocao = true;
+                }
+            }
+        }
+
+        return melhorPreco;
     }
 
     private async Task<(Guid UsuarioId, OperacaoCaixa Operacao)> ObterOperacaoAsync(Guid caixaId, CancellationToken ct)

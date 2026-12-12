@@ -29,6 +29,7 @@ builder.Services.AddScoped<ClienteService>();
 builder.Services.AddScoped<UsuarioService>();
 builder.Services.AddScoped<DevolucaoService>();
 builder.Services.AddScoped<ValeTrocaService>();
+builder.Services.AddScoped<PromocaoService>();
 builder.Services.AddScoped<ProvisionamentoInicialService>();
 builder.Services.AddScoped<ProvisionamentoAssinaturaLocalService>();
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
@@ -168,5 +169,6 @@ app.MapClienteEndpoints();
 app.MapUsuarioEndpoints();
 app.MapDevolucaoEndpoints();
 app.MapRelatorioEndpoints();
+app.MapPromocaoEndpoints();
 
 app.Run();

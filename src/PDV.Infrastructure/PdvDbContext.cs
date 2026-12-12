@@ -52,6 +52,9 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options, IUsuarioAtual 
     public DbSet<Plano> Planos => Set<Plano>();
     public DbSet<Assinatura> Assinaturas => Set<Assinatura>();
     public DbSet<AssinaturaHistorico> AssinaturasHistorico => Set<AssinaturaHistorico>();
+    public DbSet<Promocao> Promocoes => Set<Promocao>();
+    public DbSet<PromocaoProduto> PromocoesProdutos => Set<PromocaoProduto>();
+    public DbSet<PromocaoCategoria> PromocoesCategorias => Set<PromocaoCategoria>();
 
     private static readonly MethodInfo FiltroEmpresaMetodo =
         typeof(PdvDbContext).GetMethod(nameof(AplicarFiltroEmpresa), BindingFlags.Instance | BindingFlags.NonPublic)!;

@@ -648,3 +648,53 @@ internal class AssinaturaHistoricoConfig : IEntityTypeConfiguration<AssinaturaHi
         b.HasIndex(x => new { x.AssinaturaId, x.AlteradoEmUtc });
     }
 }
+
+internal class PromocaoConfig : IEntityTypeConfiguration<Promocao>
+{
+    public void Configure(EntityTypeBuilder<Promocao> b)
+    {
+        b.Property(x => x.Nome).HasMaxLength(150).IsRequired();
+        b.Property(x => x.ValorDesconto).HasPrecision(18, 4).IsRequired();
+        b.Property(x => x.TipoDesconto).IsRequired();
+        b.Property(x => x.DataInicioUtc).IsRequired();
+        b.Property(x => x.DataFimUtc).IsRequired();
+        b.Property(x => x.Ativa).IsRequired();
+        b.HasAlternateKey(x => new { x.EmpresaId, x.Id });
+        b.HasIndex(x => new { x.EmpresaId, x.Ativa, x.DataInicioUtc, x.DataFimUtc });
+        b.HasOne(x => x.Filial).WithMany().HasForeignKey(x => x.FilialId);
+    }
+}
+
+internal class PromocaoProdutoConfig : IEntityTypeConfiguration<PromocaoProduto>
+{
+    public void Configure(EntityTypeBuilder<PromocaoProduto> b)
+    {
+        b.HasAlternateKey(x => new { x.EmpresaId, x.Id });
+        b.HasIndex(x => new { x.PromocaoId, x.ProdutoId }).IsUnique();
+        b.HasOne(x => x.Promocao)
+            .WithMany(x => x.Produtos)
+            .HasForeignKey(x => new { x.EmpresaId, x.PromocaoId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+        b.HasOne(x => x.Produto)
+            .WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.ProdutoId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+    }
+}
+
+internal class PromocaoCategoriaConfig : IEntityTypeConfiguration<PromocaoCategoria>
+{
+    public void Configure(EntityTypeBuilder<PromocaoCategoria> b)
+    {
+        b.HasAlternateKey(x => new { x.EmpresaId, x.Id });
+        b.HasIndex(x => new { x.PromocaoId, x.CategoriaId }).IsUnique();
+        b.HasOne(x => x.Promocao)
+            .WithMany(x => x.Categorias)
+            .HasForeignKey(x => new { x.EmpresaId, x.PromocaoId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+        b.HasOne(x => x.Categoria)
+            .WithMany()
+            .HasForeignKey(x => new { x.EmpresaId, x.CategoriaId })
+            .HasPrincipalKey(x => new { x.EmpresaId, x.Id });
+    }
+}
