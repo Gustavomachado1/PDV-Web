@@ -32,6 +32,7 @@ builder.Services.AddScoped<ValeTrocaService>();
 builder.Services.AddScoped<PromocaoService>();
 builder.Services.AddScoped<ProvisionamentoInicialService>();
 builder.Services.AddScoped<ProvisionamentoAssinaturaLocalService>();
+builder.Services.AddSingleton<IaConsultivaService>();
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddInfrastructure(
     builder.Configuration.GetConnectionString("PdvWeb")
@@ -170,5 +171,6 @@ app.MapUsuarioEndpoints();
 app.MapDevolucaoEndpoints();
 app.MapRelatorioEndpoints();
 app.MapPromocaoEndpoints();
+app.MapIaConsultivaEndpoints();
 
 app.Run();

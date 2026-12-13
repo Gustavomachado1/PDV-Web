@@ -1,0 +1,136 @@
+@page "/assistente-ia"
+@attribute [Authorize]
+@using PDV.Web.Autenticacao
+@inject IaConsultivaApiClient Api
+
+<PageTitle>Assistente de IA | PDV Web</PageTitle>
+
+<h1 class="mb-3">Assistente de IA Consultiva</h1>
+<p class="text-muted">Tire dúvidas sobre o funcionamento, regras e procedimentos do PDV Web com base na documentação oficial. Este assistente possui caráter consultivo e orientativo.</p>
+
+@if (_erro is not null)
+{
+    <div class="alert alert-danger" role="alert">@_erro</div>
+}
+@if (_aviso is not null)
+{
+    <div class="alert alert-success" role="status">@_aviso</div>
+}
+
+<div class="row g-4">
+    <div class="col-lg-8">
+        <section class="card shadow-sm mb-4">
+            <div class="card-body">
+                <div class="mb-3">
+                    <label class="form-label" for="pergunta-ia">Digite sua dúvida:</label>
+                    <div class="input-group">
+                        <input id="pergunta-ia" class="form-control" @bind="_pergunta" @bind:event="oninput" placeholder="Ex: Como faço uma devolução ou abertura de caixa?" @onkeydown="HandleKeyDown" />
+                        <button class="btn btn-primary" type="button" disabled="@_consultando" @onclick="ConsultarAsync">
+                            @(_consultando ? "Consultando..." : "Perguntar")
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        @if (_resposta is not null)
+        {
+            <section class="card shadow-sm">
+                <div class="card-body">
+                    <h2 class="h5 mb-3">Resposta oficial:</h2>
+                    <div class="p-3 bg-light rounded mb-3" style="white-space: pre-line; line-height: 1.6;">
+                        @_resposta.Resposta
+                    </div>
+
+                    @if (_resposta.FontesConsultadas.Count > 0)
+                    {
+                        <div class="mb-3">
+                            <small class="text-muted">Documentos oficiais consultados: @string.Join(", ", _resposta.FontesConsultadas)</small>
+                        </div>
+                    }
+
+                    <div class="d-flex align-items-center gap-2 border-top pt-3">
+                        <span class="text-muted small">Esta resposta foi útil?</span>
+                        <button class="btn btn-sm btn-outline-success" disabled="@_enviandoFeedback" @onclick="() => EnviarFeedbackAsync(true)">Sim 👍</button>
+                        <button class="btn btn-sm btn-outline-danger" disabled="@_enviandoFeedback" @onclick="() => EnviarFeedbackAsync(false)">Não 👎</button>
+                        @if (_feedbackEnviado)
+                        {
+                            <span class="text-success small ms-2">Obrigado pelo seu feedback!</span>
+                        }
+                    </div>
+                </div>
+            </section>
+        }
+    </div>
+
+    <div class="col-lg-4">
+        <section class="card shadow-sm">
+            <div class="card-body">
+                <h2 class="h5 mb-3">Orientações de Uso</h2>
+                <ul class="text-muted small ps-3 mb-0">
+                    <li>Baseado exclusivamente na documentação oficial aprovada.</li>
+                    <li>Fornece orientações consultivas e sugere procedimentos.</li>
+                    <li>Não executa operações nem altera dados do sistema de forma autônoma.</li>
+                    <li>Nenhum histórico de conversa é armazenado por usuário.</li>
+                </ul>
+            </div>
+        </section>
+    </div>
+</div>
+
+@code {
+    private string _pergunta = "";
+    private IaConsultivaRespostaDto? _resposta;
+    private bool _consultando;
+    private bool _enviandoFeedback;
+    private bool _feedbackEnviado;
+    private string? _erro;
+    private string? _aviso;
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !string.IsNullOrWhiteSpace(_pergunta))
+        {
+            await ConsultarAsync();
+        }
+    }
+
+    private async Task ConsultarAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_pergunta)) return;
+        _consultando = true;
+        _erro = _aviso = null;
+        _feedbackEnviado = false;
+        try
+        {
+            _resposta = await Api.ConsultarAsync(_pergunta);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = ex.Message;
+        }
+        finally
+        {
+            _consultando = false;
+        }
+    }
+
+    private async Task EnviarFeedbackAsync(bool positivo)
+    {
+        _enviandoFeedback = true;
+        _erro = _aviso = null;
+        try
+        {
+            await Api.EnviarFeedbackAsync(positivo);
+            _feedbackEnviado = true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _erro = ex.Message;
+        }
+        finally
+        {
+            _enviandoFeedback = false;
+        }
+    }
+}
