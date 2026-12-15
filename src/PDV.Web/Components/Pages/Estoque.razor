@@ -94,7 +94,7 @@ else
             <div class="card-body">
                 <h2 class="h4">Movimentação manual</h2>
                 <p class="text-muted">Entradas e saídas ficam pendentes até outro usuário autorizador aprovar.</p>
-                <EditForm Model="_movimentoForm" OnValidSubmit="SolicitarMovimentoAsync">
+                <EditForm Model="_movimentoForm" OnValidSubmit="SolicitarMovimentoAsync" FormName="FormMovimentoEstoque">
                     <DataAnnotationsValidator />
                     <div class="row g-3 align-items-end">
                         <div class="col-md-4">

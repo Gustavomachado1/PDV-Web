@@ -30,7 +30,7 @@ else
             <section class="card h-100">
                 <div class="card-body">
                     <h2 class="h5">Departamentos</h2>
-                    <EditForm Model="_departamentoForm" OnValidSubmit="SalvarDepartamentoAsync">
+                    <EditForm Model="_departamentoForm" OnValidSubmit="SalvarDepartamentoAsync" FormName="FormDepartamento">
                         <DataAnnotationsValidator />
                         <label class="form-label" for="departamento-nome">Nome</label>
                         <InputText id="departamento-nome" class="form-control mb-2" @bind-Value="_departamentoForm.Nome" />
@@ -62,7 +62,7 @@ else
             <section class="card h-100">
                 <div class="card-body">
                     <h2 class="h5">Categorias</h2>
-                    <EditForm Model="_categoriaForm" OnValidSubmit="SalvarCategoriaAsync">
+                    <EditForm Model="_categoriaForm" OnValidSubmit="SalvarCategoriaAsync" FormName="FormCategoria">
                         <DataAnnotationsValidator />
                         <label class="form-label" for="categoria-nome">Nome</label>
                         <InputText id="categoria-nome" class="form-control mb-2" @bind-Value="_categoriaForm.Nome" />
@@ -106,7 +106,7 @@ else
             <section class="card h-100">
                 <div class="card-body">
                     <h2 class="h5">Subcategorias</h2>
-                    <EditForm Model="_subcategoriaForm" OnValidSubmit="SalvarSubcategoriaAsync">
+                    <EditForm Model="_subcategoriaForm" OnValidSubmit="SalvarSubcategoriaAsync" FormName="FormSubcategoria">
                         <DataAnnotationsValidator />
                         <label class="form-label" for="subcategoria-nome">Nome</label>
                         <InputText id="subcategoria-nome" class="form-control mb-2" @bind-Value="_subcategoriaForm.Nome" />
@@ -150,7 +150,7 @@ else
             <section class="card h-100">
                 <div class="card-body">
                     <h2 class="h5">Produto</h2>
-                    <EditForm Model="_produtoForm" OnValidSubmit="SalvarProdutoAsync">
+                    <EditForm Model="_produtoForm" OnValidSubmit="SalvarProdutoAsync" FormName="FormProduto">
                         <DataAnnotationsValidator />
                         <label class="form-label" for="produto-descricao">Descrição</label>
                         <InputText id="produto-descricao" class="form-control mb-2" @bind-Value="_produtoForm.Descricao" />

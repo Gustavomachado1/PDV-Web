@@ -47,7 +47,7 @@ else
                     {
                         <div class="alert alert-warning">Defina todas as opções para habilitar a finalização de vendas nesta filial.</div>
                     }
-                    <EditForm Model="_pagamentoForm" OnValidSubmit="SalvarConfiguracaoPagamentoAsync">
+                    <EditForm Model="_pagamentoForm" OnValidSubmit="SalvarConfiguracaoPagamentoAsync" FormName="FormConfigPagamento">
                         <DataAnnotationsValidator />
                         <div class="mb-3" style="max-width: 24rem">
                             <label class="form-label" for="pagamento-dividido">Permitir pagamento dividido entre formas</label>
@@ -105,7 +105,7 @@ else
             <section class="card mb-4">
                 <div class="card-body">
                     <h2 class="h5">Cadastrar caixa</h2>
-                    <EditForm Model="_form" OnValidSubmit="CriarAsync">
+                    <EditForm Model="_form" OnValidSubmit="CriarAsync" FormName="FormCadastrarCaixa">
                         <DataAnnotationsValidator />
                         <div class="row g-3 align-items-end">
                             <div class="col-md-3">
